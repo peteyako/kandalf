@@ -1882,9 +1882,9 @@ const logTexts = {};  // each open box's log as last fetched (/api/log), by key:
 const wantsReply = job => !!job && canDo(job, "reply") && !canDo(job, "pause") && !!(job.waiting || job.ready);  // not one at work: nothing to answer yet
 const canMessage = job => !!job && canDo(job, "reply");
 // The Merge finished sub-stories row on a master's tile (pickup.py: merge_finished), from what
-// the server offers it (pickups.merges, ledger.merge_offers): while a run merges, which one and how
-// many are left; otherwise where the last run stopped, if it did, and the button, with Squash and
-// Push boxes, while sub-stories are ready. base: the master's Base: branch, else the trunk is named.
+// the server offers it (pickups.merges, ledger.merge_offers): while a run merges, which one (or
+// which it waits for) and how many are left; otherwise what the last run merged and left out, if
+// it left any out, and the button, with Squash and Push boxes, while sub-stories are ready. base: the master's Base: branch, else the trunk is named.
 // mergeAllSteps keeps the boxes ticked, by key, while the board is drawn again.
 const mergeAllSteps = {};
 function mergeAllHTML(key, base) {
@@ -1893,16 +1893,18 @@ function mergeAllHTML(key, base) {
   const into = esc(base || STORE_TRUNK), run = offer.run;
   if (run?.state === "merging") {
     const more = run.left.length ? ` · ${run.left.length} more to go` : "";
-    return `<div class="merge-all"><span class="merge-note">Merging ${run.current} into ${into}${more}</span></div>`;
+    const now = run.waiting ? `Waiting for ${run.current} (${esc(run.waiting)})` : `Merging ${run.current} into ${into}`;
+    return `<div class="merge-all"><span class="merge-note">${now}${more}</span></div>`;
   }
   const ticked = mergeAllSteps[key] || [];
   const box = (id, label) => `<label><input type="checkbox" data-mstep="${id}"${ticked.includes(id) ? " checked" : ""}> ${label}</label>`;
-  const stopped = run?.state === "stopped" ? `<span class="merge-note stopped">Stopped at ${run.current}: ${esc(run.why || "")}</span>` : "";
+  const leftOut = run => run.skipped.map(s => `${s.key} (${esc(s.why)})`).join(", ");
+  const finished = run?.state === "finished" ? `<span class="merge-note stopped">Merged ${run.merged.join(", ") || "nothing"}. Left out: ${leftOut(run)}</span>` : "";
   const left = offer.skipped.length ? `<span class="merge-note">Left out: ${offer.skipped.map(s => `${s.key} (${esc(s.why)})`).join(", ")}</span>` : "";
   const button = offer.ready.length
     ? `<span class="reply-steps">${box("squash", "Squash")}${box("push", "Push")}</span><button type="button" data-act="merge-all" data-key="${key}" title="${esc(`Each of ${offer.ready.join(", ")} is sent, by its own session, the merge its own box sends, one at a time`)}">Merge finished sub-stories to ${into} (${offer.ready.length})</button>`
     : "";
-  return `<div class="merge-all" data-key="${key}">${stopped}${button}${left}</div>`;
+  return `<div class="merge-all" data-key="${key}">${finished}${button}${left}</div>`;
 }
 function replyHTML(job) {
   const draft = replyDrafts[job.key] || { text: "", steps: [] };

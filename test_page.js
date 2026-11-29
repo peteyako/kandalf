@@ -1812,13 +1812,25 @@ test("mergeAllHTML shows progress and no button while a run is merging", () => {
   assert.doesNotMatch(page.mergeAllHTML("PLN-70"), /data-act="merge-all"/);  // one run at a time
 });
 
-test("mergeAllHTML says where a stopped run stopped and offers the button again", () => {
+test("mergeAllHTML says what a run is waiting for", () => {
   page.setPickups([]);
   page.setTrunk("main");
-  page.setMerges({ "PLN-70": { ready: ["PLN-90", "PLN-91"], skipped: [], run: { state: "stopped", current: "PLN-90", left: ["PLN-91"], merged: [], steps: [], why: "a <conflict>" } } });
+  page.setMerges({ "PLN-70": { ready: [], skipped: [], run: { state: "merging", current: "PLN-91", sent: false, waiting: "at work", left: ["PLN-92"], merged: ["PLN-90"], skipped: [], steps: [] } } });
   const html = page.mergeAllHTML("PLN-70");
-  assert.match(html, /Stopped at PLN-90: a &lt;conflict&gt;/);
+  assert.match(html, /Waiting for PLN-91 \(at work\) · 1 more to go/);
+  assert.doesNotMatch(html, /data-act="merge-all"/);
+});
+
+test("mergeAllHTML says what a finished run merged and left out, and offers the button again", () => {
+  page.setPickups([]);
+  page.setTrunk("main");
+  page.setMerges({ "PLN-70": { ready: ["PLN-91"], skipped: [], run: { state: "finished", current: null, sent: false, left: [], merged: ["PLN-90"], skipped: [{ key: "PLN-91", why: "a <conflict>" }], steps: [] } } });
+  const html = page.mergeAllHTML("PLN-70");
+  assert.match(html, /Merged PLN-90\. Left out: PLN-91 \(a &lt;conflict&gt;\)/);
   assert.match(html, /data-act="merge-all"/);
+  assert.doesNotMatch(html, /Stopped at/);
+  page.setMerges({ "PLN-70": { ready: [], skipped: [], run: { state: "finished", current: null, sent: false, left: [], merged: [], skipped: [{ key: "PLN-91", why: "paused" }], steps: [] } } });
+  assert.match(page.mergeAllHTML("PLN-70"), /Merged nothing\. Left out: PLN-91 \(paused\)/);
 });
 
 test("mergeAllHTML lists the sub-stories it leaves out", () => {
