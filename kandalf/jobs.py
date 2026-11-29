@@ -14,12 +14,13 @@ The state file:
            "closing": told to merge, so it may move its own tile to Done,
            "master", "limit": a master's sub-story, and how many of them work at once}],
  "merges": {master key: a run merging its finished sub-stories one at a time:
-            {"state": "merging" | "stopped", "current": the key being merged now, "left": [keys still to],
-             "merged": [keys done], "steps": the steps beside the merge, "why": why it stopped}}}
+            {"state": "merging" | "finished", "current": the key being merged now (None once finished), "left": [keys still to],
+             "merged": [keys done], "skipped": [{"key", "why"}] left out, "steps": the steps beside the merge,
+             "sent": whether the current one was sent its merge, "waiting": why it isn't yet}}}
 
 A job changes state only through the transitions below (queue, requeue, unqueue, begin, saw,
-pausing, paused, lose, end, close, mark_ready, and merges_start, merges_next,
-merges_stop and merges_drop for a master's merge run). Each holds its rule, raising ValueError on a job
+pausing, paused, lose, end, close, mark_ready, and merges_start, merges_sent,
+merges_wait, merges_landed, merges_skip and merges_drop for a master's merge run). Each holds its rule, raising ValueError on a job
 it isn't for, and returns the line to say on the console, or None when there is nothing to say.
 """
 
@@ -65,10 +66,18 @@ def state_path(store) -> Path:
 
 def _loaded(path: Path) -> dict:
     """The state in the file at path, as any kandalf wrote it: a file from before "inflight"
-    was kept reads as not yet looked at."""
+    was kept reads as not yet looked at, and a merge run that stopped where it couldn't merge
+    reads as one that carries on (merges_start)."""
     state = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     state.setdefault("inflight", None)
     state.setdefault("jobs", [])
+    for run in state.get("merges", {}).values():  # a run from before runs carried on: its current was sent, and a stopped one is finished
+        run.setdefault("skipped", [])
+        if run["state"] == "merging":
+            run.setdefault("sent", True)
+        elif run["state"] == "stopped":
+            run["skipped"].append({"key": run["current"], "why": run.pop("why", "")})
+            run.update(state="finished", current=None, sent=False)
     return state
 
 
@@ -357,43 +366,74 @@ def _run(state: dict, master: str, what: str) -> dict:
 
 def merges_start(state: dict, master: str, keys: list, steps: list) -> str:
     """Start merging a master's finished sub-stories (keys, in the order they are merged), each
-    with the steps beside its merge. The first is merged now and the rest wait their turn. A run
-    that stopped is replaced; one still merging, or no keys, is refused."""
+    with the steps beside its merge. The first is current, not yet sent its merge; the rest wait
+    their turn. A finished run is replaced; one still merging, or no keys, is refused."""
     if not keys:
         raise ValueError(f"{master} has no sub-stories to merge")
     if state.get("merges", {}).get(master, {}).get("state") == "merging":
         raise ValueError(f"{master} is already merging {state['merges'][master]['current']}")
-    state.setdefault("merges", {})[master] = {"state": "merging", "current": keys[0], "left": list(keys[1:]),
-                                              "merged": [], "steps": list(steps)}
+    state.setdefault("merges", {})[master] = {"state": "merging", "current": keys[0], "sent": False, "left": list(keys[1:]),
+                                              "merged": [], "skipped": [], "steps": list(steps)}
     return f"{master}: merging {', '.join(keys)} in turn"
 
 
-def merges_next(state: dict, master: str):
-    """The sub-story being merged has landed: the next one is merged now, and is returned. None,
-    with the run gone, when it was the last."""
-    run = _run(state, master, "nothing to move on from")
-    run["merged"].append(run["current"])
-    if not run["left"]:
-        del state["merges"][master]
+def merges_sent(state: dict, master: str):
+    """The current sub-story was sent its merge: the run waits for it to land."""
+    run = _run(state, master, "nothing to send")
+    run["sent"] = True
+    run.pop("waiting", None)
+
+
+def merges_wait(state: dict, master: str, why):
+    """The run waits on its current sub-story (why): to send it its merge while it is "at work",
+    or, once sent, while its session waits for you. None: it waits no longer. The line to say on
+    the console when that is news, else None."""
+    run = _run(state, master, "nothing to wait for")
+    if run.get("waiting") == why:
         return None
-    run["current"] = run["left"].pop(0)
-    return run["current"]
+    if why is None:
+        run.pop("waiting", None)
+        return None
+    run["waiting"] = why
+    return f"{master}: waiting for {run['current']} ({why}) before merging it"
 
 
-def merges_stop(state: dict, master: str, why: str) -> str:
-    """The sub-story being merged didn't land: the run stops there, and says why, until the
-    button is pressed again."""
-    run = _run(state, master, "nothing to stop")
-    run["state"], run["why"] = "stopped", why
-    return f"{master}: merging stopped at {run['current']}: {why}"
+def _move_on(state: dict, master: str, run: dict):
+    """The next sub-story becomes current, not yet sent, and is returned. When there is none, a run
+    that left nothing out is gone, and one that did is finished, keeping its note; None."""
+    run["sent"] = False
+    run.pop("waiting", None)
+    if run["left"]:
+        run["current"] = run["left"].pop(0)
+        return run["current"]
+    if run["skipped"]:
+        run["state"], run["current"] = "finished", None
+    else:
+        del state["merges"][master]
+    return None
+
+
+def merges_landed(state: dict, master: str):
+    """The current sub-story is merged (or was already in Done): the run moves on (_move_on)."""
+    run = _run(state, master, "nothing to land")
+    run["merged"].append(run["current"])
+    return _move_on(state, master, run)
+
+
+def merges_skip(state: dict, master: str, why: str):
+    """The current sub-story can't be merged in this run (why): it is left out, and the run moves
+    on (_move_on)."""
+    run = _run(state, master, "nothing to leave out")
+    run["skipped"].append({"key": run["current"], "why": why})
+    return _move_on(state, master, run)
 
 
 def merges_drop(state: dict, master: str):
-    """A stopped run whose sub-story is done with (merged by hand, or gone from the board): its
-    tile has nothing more to say about it."""
+    """A finished run whose note has nothing more to say (every sub-story it left out is done
+    with): it is gone."""
     run = state.get("merges", {}).get(master)
-    if not run or run["state"] != "stopped":
-        raise ValueError(f"{master} has no stopped merge run to drop")
+    if not run or run["state"] != "finished":
+        raise ValueError(f"{master} has no finished merge run to drop")
     del state["merges"][master]
 
 

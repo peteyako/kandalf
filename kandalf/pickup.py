@@ -1208,21 +1208,77 @@ def merge_order(store, keys: list, snap) -> list:
     return out
 
 
-def _send_merge(store, state, master: str, key: str, steps, sessions, snap):
-    """Send one sub-story of a run the reply its tile's Merge checkbox sends. None when it went;
-    otherwise why not, and the run has stopped there."""
-    why = reply(store, key, "", ["merge", *steps], sessions=sessions, snap=snap)
-    if why:
-        log(ledger.merges_stop(state, master, why))
-    return why
+DIDNT_LAND = "its merge didn't land: its tile's Handoff line says why"  # a sub-story whose merge didn't go through
+
+
+def _step_run(store, state, master: str, flying, index: dict, latest: dict, sessions, snap):
+    """Take a master's merge run as far as it goes now, from the button or a look: the current
+    sub-story, once sent its merge, has landed when its tile is in Done; if it isn't sent yet, it is
+    sent its merge (the reply its Merge box sends) when its session is idle or gone, and waited
+    for while it is at work. One that can't be merged in this run is left out, with why, and the
+    run goes on to the next: one no longer ready, paused, out of In flight, whose reply couldn't be
+    sent, or whose merge didn't land (its session stopped or was paused with its tile still in In
+    flight, or its tile left for anywhere but Done). One already in Done
+    when its turn comes is passed over as merged. It stops once a merge is sent and waits to land,
+    the run waits, or the batch is done. A sent merge is waited on while its session works (on the
+    merge, or on a message given meanwhile) or waits for you, so no two merges are ever under way at
+    once; it didn't land once that session stops with its tile still in flight. flying: the keys in
+    In flight now."""
+    done = lambda k: index.get(k, {}).get("done", False)
+    run = state["merges"][master]
+    going = lambda: state["merges"].get(master) is run and run["state"] == "merging"  # a run that ends with nothing left out is gone
+    while going():
+        key, job = run["current"], latest.get(run["current"])
+        if run["sent"]:
+            if key in flying:
+                if job is not None and job["state"] == "started":  # still at it: merging, or carrying on with a message
+                    if not job.get("closing"):  # told to merge, so it may move its own tile to Done without being paused
+                        ledger.close(job)
+                    ledger.merges_wait(state, master, None)
+                    return
+                if job is not None and job["state"] == "idle" and job.get("waiting"):  # stopped mid-merge on a question: it may be half done
+                    _say(ledger.merges_wait(state, master, ledger.WAITING[job["waiting"]]))
+                    return
+                log(f"{master}: {key} left out: {DIDNT_LAND}")
+                ledger.merges_skip(state, master, DIDNT_LAND)
+                continue
+            if done(key):
+                ledger.merges_landed(state, master)
+            else:
+                ledger.merges_skip(state, master, "left In flight without reaching Done")
+            continue
+        if done(key):  # merged from its own tile meanwhile
+            ledger.merges_landed(state, master)
+            continue
+        if key not in flying:
+            why = "left In flight"
+        elif job is None or not job.get("ready"):
+            why = "no longer ready to merge"
+        elif job["state"] == "started" or job.get("pausing"):
+            _say(ledger.merges_wait(state, master, "at work"))
+            return
+        elif job["state"] == "paused":
+            why = "paused"
+        elif job["state"] not in ("idle", "lost"):
+            why = "no longer ready to merge"
+        else:
+            why = reply(store, key, "", ["merge", *run["steps"]], sessions=sessions, snap=snap)
+            if not why:
+                ledger.merges_sent(state, master)
+                return
+        log(f"{master}: {key} left out: {why}")
+        ledger.merges_skip(state, master, why)
+    if not going():
+        left = "; ".join(f"{x['key']} ({x['why']})" for x in run["skipped"])
+        log(f"{master}: merged {', '.join(run['merged']) or 'nothing'}" + (f"; left out {left}" if left else ""))
 
 
 def merge_finished(store, master: str, steps, *, sessions: Sessions = SESSIONS, snap=None) -> dict:
     """The Merge finished sub-stories button on a master's tile: merge each of its sub-stories
     whose session is ready for review and not at work (ledger.merge_offers), one at a time, in
-    merge_order, each told the steps (MERGE_STEPS) beside its merge. The first is sent its reply
-    now; tick sends the next once its tile is in Done. {"merging": the keys in order, "skipped":
-    the ready ones left out, with why}, or {"error": why not}."""
+    merge_order, each told the steps (MERGE_STEPS) beside its merge. The first is sent its merge
+    now (_step_run); each look takes the run on until the batch is done. {"merging": the keys in
+    order, "skipped": the ready ones left out, with why}, or {"error": why not}."""
     steps = list(steps or [])
     wrong = [s for s in steps if s not in MERGE_STEPS]
     if wrong:
@@ -1238,56 +1294,28 @@ def merge_finished(store, master: str, steps, *, sessions: Sessions = SESSIONS, 
             return {"error": f"none of {master}'s sub-stories is ready to merge"}
         order = merge_order(store, offer["ready"], snap)
         log(ledger.merges_start(state, master, order, steps))
-        why = _send_merge(store, state, master, order[0], steps, sessions, snap)
-        if why:
-            return {"error": why}
+        _step_run(store, state, master, {t["key"] for t in snap.in_flight()}, snap.index(),
+                  {j["key"]: j for j in state["jobs"]}, sessions, snap)
         return {"merging": order, "skipped": offer["skipped"]}
 
 
 def _advance_merges(store, state, by_key: dict, sessions, snap):
-    """Move each master's merge run on, from tick: once the sub-story being merged has left In
-    flight for Done, the next is sent its merge, passing over any already in Done (merged by
-    hand). The run stops at one whose tile is still in flight with its session no longer at work
-    on the merge (stopped, paused, or given another message), whose tile left In flight for
-    anywhere but Done, or, when its turn comes, that left In flight, is no longer ready or is at
-    work. A stopped run is dropped once the sub-story it stopped at is done or gone."""
+    """Take each master's merge run on, from tick (_step_run), and drop a finished run's note
+    once every sub-story it left out is done, gone from the board, or out of In flight."""
     runs = state.get("merges", {})
     if not runs:
         return
     if snap is None:
         snap = reader.Snapshot.read(store)
     index = snap.index()
-    done = lambda k: index.get(k, {}).get("done", False)
     latest = {j["key"]: j for j in state["jobs"]}
     for master in list(runs):
         run = runs[master]
-        key, job = run["current"], latest.get(run["current"])
-        if run["state"] == "stopped":
-            if done(key) or key not in index:
+        if run["state"] == "finished":
+            if all(index.get(x["key"], {}).get("done", True) or x["key"] not in by_key for x in run["skipped"]):
                 ledger.merges_drop(state, master)
             continue
-        if key in by_key:
-            if job is None or job["state"] != "started" or not job.get("closing"):
-                log(ledger.merges_stop(state, master, "its tile is still in In flight: its Handoff line says why"))
-            continue
-        if not done(key):
-            log(ledger.merges_stop(state, master, f"{key} left In flight without reaching Done"))
-            continue
-        nxt = ledger.merges_next(state, master)
-        while nxt is not None and done(nxt):
-            nxt = ledger.merges_next(state, master)
-        if nxt is None:
-            log(f"{master}: merged {', '.join(run['merged'])}")
-            continue
-        job = latest.get(nxt)
-        if nxt not in by_key:
-            log(ledger.merges_stop(state, master, f"{nxt} left In flight without reaching Done"))
-        elif job is None or not job.get("ready"):
-            log(ledger.merges_stop(state, master, f"{nxt} is no longer ready to merge"))
-        elif job["state"] not in ("idle", "lost") or job.get("pausing"):
-            log(ledger.merges_stop(state, master, f"{nxt} is at work"))
-        else:
-            _send_merge(store, state, master, nxt, run["steps"], sessions, snap)
+        _step_run(store, state, master, set(by_key), index, latest, sessions, snap)
 
 
 def _start_moved(store, job) -> bool:

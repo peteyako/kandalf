@@ -1373,7 +1373,7 @@ class MergeAll(unittest.TestCase):
         quiet = contextlib.redirect_stdout(io.StringIO())
         quiet.__enter__()
         self.addCleanup(quiet.__exit__, None, None, None)
-        self.ready, self.done, self.lines = set(), set(), {}
+        self.ready, self.done, self.lines, self.aside = set(), set(), {}, set()  # aside: moved back to To do
 
     def board(self, master_lines=""):
         """The Build board: master PLN-70 in flight with its three sub-stories, each in Done if
@@ -1383,9 +1383,10 @@ class MergeAll(unittest.TestCase):
             extra = "".join(f"\n  {line}" for line in self.lines.get(k, []))
             ready = "\n  **Ready for review:** gates green." if k in self.ready and k not in self.done else ""
             return f"- [{box}] {k} **{self.TITLES[k]}.**\n  Part of PLN-70.{extra}{ready}\n"
-        flying = "".join(tile(k) for k in self.TITLES if k not in self.done)
+        flying = "".join(tile(k) for k in self.TITLES if k not in self.done and k not in self.aside)
         landed = "".join(tile(k) for k in self.TITLES if k in self.done)
-        return f"## In flight\n\n- [ ] PLN-70 **Dark mode.**\n  Sessions: 3\n{master_lines}{flying}\n## Done\n\n{landed}"
+        todo = "".join(tile(k) for k in self.TITLES if k in self.aside and k not in self.done)
+        return f"## To do\n\n{todo}\n## In flight\n\n- [ ] PLN-70 **Dark mode.**\n  Sessions: 3\n{master_lines}{flying}\n## Done\n\n{landed}"
 
     def snap(self, text=None):
         return reader.Snapshot(self.store, {self.store.build: text or self.board()})
@@ -1441,34 +1442,34 @@ class MergeAll(unittest.TestCase):
         self.assertIsNone(self.the_run())
         self.assertEqual(len(self.fake.told), 2)
 
-    def test_a_run_stops_when_the_current_session_stops_with_its_tile_in_flight(self):
+    def test_a_merge_that_does_not_land_is_left_out_and_the_run_goes_on(self):
         self.started("PLN-90", "PLN-91")
         self.merge()
         self.fake.idle.add(self.sid("PLN-90"))  # it stopped, its tile still in flight: the merge didn't land
         self.tick()
-        self.assertEqual(self.the_run()["state"], "stopped")
-        self.assertEqual(self.the_run()["why"], "its tile is still in In flight: its Handoff line says why")
-        self.assertEqual(len(self.fake.told), 1)
+        self.assertEqual(self.the_run()["skipped"], [{"key": "PLN-90", "why": "its merge didn't land: its tile's Handoff line says why"}])
+        self.assertEqual([self.about(t) for t in self.fake.told], ["PLN-90", "PLN-91"])
+        self.land("PLN-91")
+        self.assertEqual((self.the_run()["state"], self.the_run()["merged"]), ("finished", ["PLN-91"]))
 
-    def test_pausing_the_sub_story_being_merged_stops_the_run(self):
+    def test_pausing_the_sub_story_being_merged_leaves_it_out(self):
         self.started("PLN-90", "PLN-91")
         self.merge()
         self.assertTrue(pickup.pause(self.store, "PLN-90", sessions=self.fake))
         self.fake.idle.add(self.sid("PLN-90"))  # it wrote its handoff and stopped: paused
         self.tick()
-        self.assertEqual(self.the_run()["state"], "stopped")
-        self.assertEqual(len(self.fake.told), 2)  # the merge, then the pause's handoff: nothing for PLN-91
-        self.assertNotIn("error", self.merge())  # pressing again isn't refused as "already merging"
+        self.assertEqual(self.the_run()["skipped"], [{"key": "PLN-90", "why": "its merge didn't land: its tile's Handoff line says why"}])
+        self.assertEqual(self.about(self.fake.told[-1]), "PLN-91")
 
-    def test_a_stopped_run_is_cleared_once_the_sub_story_it_stopped_at_is_done(self):
+    def test_a_finished_run_s_note_is_cleared_once_what_it_left_out_is_done(self):
         self.started("PLN-90", "PLN-91")
         self.merge()
         self.fake.idle.add(self.sid("PLN-90"))
         self.tick()
-        self.assertEqual(self.the_run()["state"], "stopped")
+        self.land("PLN-91")
+        self.assertEqual(self.the_run()["state"], "finished")
         self.land("PLN-90")  # merged by hand
         self.assertIsNone(self.the_run())
-        self.assertEqual(len(self.fake.told), 1)
 
     def test_a_sub_story_merged_by_hand_mid_run_is_skipped(self):
         self.started("PLN-90", "PLN-91", "PLN-92")
@@ -1479,42 +1480,95 @@ class MergeAll(unittest.TestCase):
         self.assertEqual([self.about(t) for t in self.fake.told], ["PLN-90", "PLN-92"])
         self.assertEqual(self.the_run()["merged"], ["PLN-90", "PLN-91"])
 
-    def test_the_next_sub_story_is_not_sent_its_merge_once_its_tile_has_left_in_flight(self):
+    def test_the_next_sub_story_is_left_out_once_its_tile_has_left_in_flight(self):
         self.started("PLN-90", "PLN-91")
         self.merge()
         self.TITLES = {k: v for k, v in self.TITLES.items() if k != "PLN-91"}  # moved back to To do, say
         self.tick()
         self.land("PLN-90")
-        self.assertEqual(self.the_run()["why"], "PLN-91 left In flight without reaching Done")
+        self.assertEqual(self.the_run()["skipped"], [{"key": "PLN-91", "why": "left In flight"}])
         self.assertEqual(len(self.fake.told), 1)
 
-    def test_a_run_stops_when_the_current_tile_leaves_in_flight_without_reaching_done(self):
+    def test_a_tile_that_leaves_in_flight_without_reaching_done_is_left_out_and_the_run_goes_on(self):
         self.started("PLN-90", "PLN-91")
         self.merge()
         self.TITLES = {k: v for k, v in self.TITLES.items() if k != "PLN-90"}  # dragged off the board's In flight and Done
         self.tick()
-        self.assertEqual(self.the_run()["state"], "stopped")
-        self.assertEqual(self.the_run()["why"], "PLN-90 left In flight without reaching Done")
-        self.assertEqual(len(self.fake.told), 1)
+        self.assertEqual(self.the_run()["skipped"], [{"key": "PLN-90", "why": "left In flight without reaching Done"}])
+        self.assertEqual([self.about(t) for t in self.fake.told], ["PLN-90", "PLN-91"])
 
-    def test_a_run_stops_at_a_sub_story_no_longer_ready_when_its_turn_comes(self):
-        self.started("PLN-90", "PLN-91")
+    def test_a_sub_story_no_longer_ready_when_its_turn_comes_is_left_out(self):
+        self.started("PLN-90", "PLN-91", "PLN-92")
         self.merge()
         self.ready.discard("PLN-91")  # its Ready for review line came off while PLN-90 merged
         self.tick()
         self.land("PLN-90")
-        self.assertEqual(self.the_run()["state"], "stopped")
-        self.assertEqual(self.the_run()["why"], "PLN-91 is no longer ready to merge")
-        self.assertEqual(len(self.fake.told), 1)
+        self.assertEqual(self.the_run()["skipped"], [{"key": "PLN-91", "why": "no longer ready to merge"}])
+        self.assertEqual([self.about(t) for t in self.fake.told], ["PLN-90", "PLN-92"])
 
-    def test_a_run_stops_at_a_sub_story_at_work_when_its_turn_comes(self):
+    def test_a_run_waits_for_a_sub_story_at_work_and_sends_it_once_it_is_idle(self):
         self.started("PLN-90", "PLN-91")
         self.merge()
         self.fake.idle.discard(self.sid("PLN-91"))  # replied to by hand: at work again
         self.tick()
         self.land("PLN-90")
-        self.assertEqual(self.the_run()["why"], "PLN-91 is at work")
+        self.assertEqual((self.the_run()["state"], self.the_run()["current"], self.the_run()["waiting"]), ("merging", "PLN-91", "at work"))
+        self.tick()  # still at work: still waiting
         self.assertEqual(len(self.fake.told), 1)
+        self.fake.idle.add(self.sid("PLN-91"))
+        self.tick()
+        self.assertEqual([self.about(t) for t in self.fake.told], ["PLN-90", "PLN-91"])
+        self.assertTrue(self.the_run()["sent"])
+
+    def test_a_sent_merge_whose_session_asks_a_question_is_waited_for(self):
+        self.started("PLN-90", "PLN-91")
+        self.merge()
+        self.fake.idle.add(self.sid("PLN-90"))
+        self.fake.asking[self.sid("PLN-90")] = "question"  # a conflict mid-merge, say: it waits for you
+        self.tick()
+        self.assertEqual((self.the_run()["current"], self.the_run()["sent"], self.the_run()["waiting"]), ("PLN-90", True, "it asked a question"))
+        self.assertEqual(len(self.fake.told), 1)
+        self.fake.asking.clear()
+        self.assertIsNone(pickup.reply(self.store, "PLN-90", "Take theirs.", sessions=self.fake))  # answered: at work again
+        self.tick()
+        self.assertNotIn("waiting", self.the_run())
+        self.land("PLN-90")  # it finishes the merge and moves its tile to Done
+        self.assertEqual([self.about(t) for t in self.fake.told], ["PLN-90", "PLN-90", "PLN-91"])
+        self.assertFalse(any("Pause button" in t for t in self.fake.told))  # not paused for leaving In flight mid-merge
+
+    def test_a_sent_merge_given_another_message_is_waited_for_until_its_session_stops(self):
+        self.started("PLN-90", "PLN-91")
+        self.merge()
+        self.assertIsNone(pickup.reply(self.store, "PLN-90", "Also fix the typo.", sessions=self.fake))  # it carries on, told something else
+        self.tick()
+        self.assertEqual((self.the_run()["current"], self.the_run()["sent"]), ("PLN-90", True))
+        self.assertEqual(len(self.fake.told), 2)  # nothing for PLN-91 while PLN-90's session works
+        self.fake.idle.add(self.sid("PLN-90"))  # it stopped with its tile in flight: the merge didn't land
+        self.tick()
+        self.assertEqual(self.the_run()["skipped"][0]["key"], "PLN-90")
+        self.assertEqual(self.about(self.fake.told[-1]), "PLN-91")
+
+    def test_a_finished_run_s_note_is_cleared_once_what_it_left_out_leaves_in_flight(self):
+        self.started("PLN-90", "PLN-91")
+        self.merge()
+        self.fake.idle.add(self.sid("PLN-90"))
+        self.tick()
+        self.land("PLN-91")
+        self.assertEqual(self.the_run()["state"], "finished")
+        self.aside.add("PLN-90")  # moved back to To do
+        self.tick()
+        self.assertIsNone(self.the_run())
+
+    def test_a_run_that_merges_nothing_finishes_with_its_note(self):
+        self.started("PLN-90", "PLN-91")
+        self.merge()
+        self.ready.discard("PLN-91")
+        self.fake.idle.add(self.sid("PLN-90"))  # PLN-90's merge doesn't land
+        self.tick()
+        run = self.the_run()
+        self.assertEqual((run["state"], run["merged"], [x["key"] for x in run["skipped"]]), ("finished", [], ["PLN-90", "PLN-91"]))
+        offer = pickup.summary(self.store)["merges"]["PLN-70"]
+        self.assertEqual((offer["ready"], offer["run"]["state"]), (["PLN-90"], "finished"))  # PLN-90 is still ready: the button is back
 
     def test_a_run_carries_on_from_the_ledger_after_a_restart(self):
         self.started("PLN-90", "PLN-91")
@@ -1568,13 +1622,15 @@ class MergeAll(unittest.TestCase):
         self.assertEqual(self.merge(), {"merging": ["PLN-92"], "skipped": []})
         self.assertEqual(self.about(self.fake.told[-1]), "PLN-92")
 
-    def test_pressing_again_after_a_run_stopped_starts_a_new_one(self):
+    def test_pressing_again_after_a_run_left_some_out_starts_a_new_one(self):
         self.started("PLN-90", "PLN-91")
         self.merge()
         self.fake.idle.add(self.sid("PLN-90"))
         self.tick()
-        self.assertEqual(self.merge()["merging"], ["PLN-90", "PLN-91"])
-        self.assertEqual(self.the_run()["state"], "merging")
+        self.land("PLN-91")
+        self.assertEqual(self.the_run()["state"], "finished")
+        self.assertEqual(self.merge()["merging"], ["PLN-90"])
+        self.assertEqual((self.the_run()["state"], self.the_run()["skipped"]), ("merging", []))
 
     def test_a_merge_run_takes_over_a_sub_story_whose_conversation_is_gone(self):
         self.started("PLN-90", "PLN-91")

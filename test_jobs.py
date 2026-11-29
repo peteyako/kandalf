@@ -424,48 +424,57 @@ class MergeRuns(unittest.TestCase):
     def num(key):
         return int(key.split("-")[1])
 
-    def test_a_run_starts_with_its_first_key_current_and_the_rest_left(self):
+    def test_a_run_starts_with_its_first_key_current_and_not_yet_sent(self):
         s = {"jobs": []}
         self.assertIn("PLN-90, PLN-91", jobs.merges_start(s, "PLN-70", ["PLN-90", "PLN-91"], ["squash"]))
-        self.assertEqual(s["merges"]["PLN-70"], {"state": "merging", "current": "PLN-90", "left": ["PLN-91"],
-                                                 "merged": [], "steps": ["squash"]})
+        self.assertEqual(s["merges"]["PLN-70"], {"state": "merging", "current": "PLN-90", "sent": False, "left": ["PLN-91"],
+                                                 "merged": [], "skipped": [], "steps": ["squash"]})
 
-    def test_next_moves_on_and_a_run_with_nothing_left_is_gone(self):
+    def test_a_sent_merge_that_lands_moves_on_and_a_run_that_left_nothing_out_is_gone(self):
         s = {"jobs": []}
         jobs.merges_start(s, "PLN-70", ["PLN-90", "PLN-91"], [])
-        self.assertEqual(jobs.merges_next(s, "PLN-70"), "PLN-91")
-        self.assertEqual(s["merges"]["PLN-70"]["merged"], ["PLN-90"])
-        self.assertIsNone(jobs.merges_next(s, "PLN-70"))
+        jobs.merges_sent(s, "PLN-70")
+        self.assertTrue(s["merges"]["PLN-70"]["sent"])
+        self.assertEqual(jobs.merges_landed(s, "PLN-70"), "PLN-91")
+        self.assertEqual((s["merges"]["PLN-70"]["merged"], s["merges"]["PLN-70"]["sent"]), (["PLN-90"], False))
+        self.assertIsNone(jobs.merges_landed(s, "PLN-70"))
         self.assertNotIn("PLN-70", s["merges"])
 
-    def test_a_stopped_run_says_why_and_takes_no_next(self):
+    def test_a_sub_story_left_out_moves_the_run_on_and_finishes_it_with_a_note(self):
         s = {"jobs": []}
         jobs.merges_start(s, "PLN-70", ["PLN-90", "PLN-91"], [])
-        said = jobs.merges_stop(s, "PLN-70", "its tile says why")
-        self.assertIn("stopped at PLN-90: its tile says why", said)
-        self.assertEqual((s["merges"]["PLN-70"]["state"], s["merges"]["PLN-70"]["why"]), ("stopped", "its tile says why"))
+        self.assertEqual(jobs.merges_skip(s, "PLN-70", "paused"), "PLN-91")
+        self.assertIsNone(jobs.merges_landed(s, "PLN-70"))
+        self.assertEqual(s["merges"]["PLN-70"], {"state": "finished", "current": None, "sent": False, "left": [],
+                                                 "merged": ["PLN-91"], "skipped": [{"key": "PLN-90", "why": "paused"}], "steps": []})
         with self.assertRaises(ValueError):
-            jobs.merges_next(s, "PLN-70")
-        with self.assertRaises(ValueError):
-            jobs.merges_stop(s, "PLN-70", "again")
+            jobs.merges_landed(s, "PLN-70")
 
-    def test_a_run_cannot_start_while_one_is_merging_but_replaces_a_stopped_one(self):
+    def test_waiting_says_so_once(self):
+        s = {"jobs": []}
+        jobs.merges_start(s, "PLN-70", ["PLN-90"], [])
+        self.assertIn("waiting for PLN-90 (at work)", jobs.merges_wait(s, "PLN-70", "at work"))
+        self.assertIsNone(jobs.merges_wait(s, "PLN-70", "at work"))
+        jobs.merges_sent(s, "PLN-70")
+        self.assertNotIn("waiting", s["merges"]["PLN-70"])
+
+    def test_a_run_cannot_start_while_one_is_merging_but_replaces_a_finished_one(self):
         s = {"jobs": []}
         jobs.merges_start(s, "PLN-70", ["PLN-90"], [])
         with self.assertRaises(ValueError):
             jobs.merges_start(s, "PLN-70", ["PLN-91"], [])
         with self.assertRaises(ValueError):
             jobs.merges_start(s, "PLN-71", [], [])
-        jobs.merges_stop(s, "PLN-70", "a conflict")
+        jobs.merges_skip(s, "PLN-70", "a conflict")
         jobs.merges_start(s, "PLN-70", ["PLN-91"], ["push"])
-        self.assertEqual(s["merges"]["PLN-70"], {"state": "merging", "current": "PLN-91", "left": [], "merged": [], "steps": ["push"]})
+        self.assertEqual((s["merges"]["PLN-70"]["current"], s["merges"]["PLN-70"]["skipped"]), ("PLN-91", []))
 
-    def test_a_stopped_run_can_be_dropped_but_a_merging_one_cannot(self):
+    def test_a_finished_run_can_be_dropped_but_a_merging_one_cannot(self):
         s = {"jobs": []}
         jobs.merges_start(s, "PLN-70", ["PLN-90"], [])
         with self.assertRaises(ValueError):
             jobs.merges_drop(s, "PLN-70")
-        jobs.merges_stop(s, "PLN-70", "a conflict")
+        jobs.merges_skip(s, "PLN-70", "a conflict")
         jobs.merges_drop(s, "PLN-70")
         self.assertNotIn("PLN-70", s["merges"])
 
@@ -502,7 +511,8 @@ class MergeRuns(unittest.TestCase):
         offers = jobs.merge_offers(listed, s["merges"], self.num)
         self.assertEqual(offers["PLN-70"]["ready"], ["PLN-92"])
         self.assertEqual(offers["PLN-70"]["run"]["current"], "PLN-90")
-        jobs.merges_stop(s, "PLN-70", "a conflict")  # a stopped run holds nothing back
+        jobs.merges_skip(s, "PLN-70", "a conflict")  # PLN-91 is current now: still held back
+        jobs.merges_skip(s, "PLN-70", "a conflict")  # a finished run holds nothing back
         self.assertEqual(jobs.merge_offers(listed, s["merges"], self.num)["PLN-70"]["ready"], ["PLN-90", "PLN-91", "PLN-92"])
 
     def test_a_master_with_a_run_and_nothing_ready_is_still_offered(self):
@@ -533,6 +543,17 @@ class OldFiles(unittest.TestCase):
                                   resume=lambda store, job, text=None: {"state": "failed"}, stop=lambda sid: None,
                                   switch=lambda store, job, model: {"state": "failed"}, reroute=lambda store, job, names: {"state": "failed"})
         return pickup.tick(self.store, reader.Snapshot(self.store, files).in_flight(), sessions=nothing)
+
+    def test_merge_runs_from_before_runs_carried_on_load_and_tick(self):
+        old = {"inflight": ["PLN-70", "PLN-91"], "jobs": [],
+               "merges": {"PLN-70": {"state": "merging", "current": "PLN-91", "left": ["PLN-92"], "merged": [], "steps": []},
+                          "PLN-71": {"state": "stopped", "current": "PLN-81", "left": [], "merged": ["PLN-80"], "steps": [], "why": "a conflict"}}}
+        self.write(old)
+        state = self.ledger.read()
+        self.assertEqual((state["merges"]["PLN-70"]["sent"], state["merges"]["PLN-70"]["skipped"]), (True, []))  # its merge had been sent
+        self.assertEqual(state["merges"]["PLN-71"], {"state": "finished", "current": None, "sent": False, "left": [], "merged": ["PLN-80"],
+                                                     "skipped": [{"key": "PLN-81", "why": "a conflict"}], "steps": []})
+        self.tick("## In flight\n\n- [ ] PLN-70 **M.**\n- [ ] PLN-91 **S.**\n  Part of PLN-70.\n", {})
 
     def test_a_job_with_no_model_loads_and_ticks(self):
         old = {"inflight": ["PLN-01"], "jobs": [job("PLN-01", "started", id="ab12cd34", at=1, started=1)]}
