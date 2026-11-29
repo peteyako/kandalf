@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A master's tile has **Merge finished sub-stories to dev** (its trunk or `Base:` branch), with **Squash** and **Push** boxes: it merges each sub-story that is ready for review, one at a time, by sending each one's own session the reply its Merge box sends (`POST /api/pickup` with `mergeAll`). The order is key order, with a sub-story merged after any it is blocked by. The next is sent once the last one's tile is in Done; a merge that doesn't land (its session stops with the tile in flight, or the tile leaves In flight for anywhere but Done) stops the run, and the tile says where. Press it again for the ones ready since.
+
 ## 1.3.5
 
 - The map's bar keeps its tools (Whole map, Hide done, Masters, Reset layout, + New domain, Organize…) together in one bar on the right, apart from the domain chips on the left.

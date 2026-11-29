@@ -417,6 +417,100 @@ class View(unittest.TestCase):
             self.assertEqual(pickup.summary(st)["jobs"][0]["view"], {"label": "paused", "actions": ["continue", "queue"]})
 
 
+class MergeRuns(unittest.TestCase):
+    """A master's merge run in the ledger: its sub-stories merged one at a time."""
+
+    @staticmethod
+    def num(key):
+        return int(key.split("-")[1])
+
+    def test_a_run_starts_with_its_first_key_current_and_the_rest_left(self):
+        s = {"jobs": []}
+        self.assertIn("PLN-90, PLN-91", jobs.merges_start(s, "PLN-70", ["PLN-90", "PLN-91"], ["squash"]))
+        self.assertEqual(s["merges"]["PLN-70"], {"state": "merging", "current": "PLN-90", "left": ["PLN-91"],
+                                                 "merged": [], "steps": ["squash"]})
+
+    def test_next_moves_on_and_a_run_with_nothing_left_is_gone(self):
+        s = {"jobs": []}
+        jobs.merges_start(s, "PLN-70", ["PLN-90", "PLN-91"], [])
+        self.assertEqual(jobs.merges_next(s, "PLN-70"), "PLN-91")
+        self.assertEqual(s["merges"]["PLN-70"]["merged"], ["PLN-90"])
+        self.assertIsNone(jobs.merges_next(s, "PLN-70"))
+        self.assertNotIn("PLN-70", s["merges"])
+
+    def test_a_stopped_run_says_why_and_takes_no_next(self):
+        s = {"jobs": []}
+        jobs.merges_start(s, "PLN-70", ["PLN-90", "PLN-91"], [])
+        said = jobs.merges_stop(s, "PLN-70", "its tile says why")
+        self.assertIn("stopped at PLN-90: its tile says why", said)
+        self.assertEqual((s["merges"]["PLN-70"]["state"], s["merges"]["PLN-70"]["why"]), ("stopped", "its tile says why"))
+        with self.assertRaises(ValueError):
+            jobs.merges_next(s, "PLN-70")
+        with self.assertRaises(ValueError):
+            jobs.merges_stop(s, "PLN-70", "again")
+
+    def test_a_run_cannot_start_while_one_is_merging_but_replaces_a_stopped_one(self):
+        s = {"jobs": []}
+        jobs.merges_start(s, "PLN-70", ["PLN-90"], [])
+        with self.assertRaises(ValueError):
+            jobs.merges_start(s, "PLN-70", ["PLN-91"], [])
+        with self.assertRaises(ValueError):
+            jobs.merges_start(s, "PLN-71", [], [])
+        jobs.merges_stop(s, "PLN-70", "a conflict")
+        jobs.merges_start(s, "PLN-70", ["PLN-91"], ["push"])
+        self.assertEqual(s["merges"]["PLN-70"], {"state": "merging", "current": "PLN-91", "left": [], "merged": [], "steps": ["push"]})
+
+    def test_a_stopped_run_can_be_dropped_but_a_merging_one_cannot(self):
+        s = {"jobs": []}
+        jobs.merges_start(s, "PLN-70", ["PLN-90"], [])
+        with self.assertRaises(ValueError):
+            jobs.merges_drop(s, "PLN-70")
+        jobs.merges_stop(s, "PLN-70", "a conflict")
+        jobs.merges_drop(s, "PLN-70")
+        self.assertNotIn("PLN-70", s["merges"])
+
+    def test_offers_list_ready_sub_stories_and_skip_those_at_work_or_paused(self):
+        listed = [
+            {"key": "PLN-91", "state": "idle", "ready": True, "master": "PLN-70"},
+            {"key": "PLN-90", "state": "lost", "ready": True, "master": "PLN-70"},
+            {"key": "PLN-92", "state": "started", "ready": True, "master": "PLN-70"},
+            {"key": "PLN-93", "state": "paused", "ready": True, "master": "PLN-70"},
+            {"key": "PLN-95", "state": "started", "ready": True, "pausing": True, "of": "PLN-70"},
+            {"key": "PLN-94", "state": "idle", "master": "PLN-70"},
+            {"key": "PLN-80", "state": "idle", "ready": True},
+        ]
+        self.assertEqual(jobs.merge_offers(listed, {}, self.num), {"PLN-70": {
+            "ready": ["PLN-90", "PLN-91"],
+            "skipped": [{"key": "PLN-92", "why": "at work"}, {"key": "PLN-93", "why": "paused"}, {"key": "PLN-95", "why": "pausing"}],
+            "run": None}})
+
+    def test_offers_count_only_sub_stories_whose_tiles_are_in_flight(self):
+        listed = [{"key": "PLN-90", "state": "started", "ready": True, "master": "PLN-70"},  # just moved to Done, still finishing
+                  {"key": "PLN-91", "state": "idle", "ready": True, "master": "PLN-70"}]
+        self.assertEqual(jobs.merge_offers(listed, {}, self.num, inflight=["PLN-70", "PLN-91"]),
+                         {"PLN-70": {"ready": ["PLN-91"], "skipped": [], "run": None}})
+
+    def test_offers_go_by_the_latest_job_on_each_tile(self):
+        listed = [{"key": "PLN-90", "state": "ended", "ready": True, "master": "PLN-70"},
+                  {"key": "PLN-90", "state": "idle", "master": "PLN-70"}]
+        self.assertEqual(jobs.merge_offers(listed, {}, self.num), {})
+
+    def test_offers_leave_out_keys_a_run_is_merging(self):
+        listed = [{"key": k, "state": "idle", "ready": True, "master": "PLN-70"} for k in ("PLN-90", "PLN-91", "PLN-92")]
+        s = {"jobs": listed}
+        jobs.merges_start(s, "PLN-70", ["PLN-90", "PLN-91"], [])
+        offers = jobs.merge_offers(listed, s["merges"], self.num)
+        self.assertEqual(offers["PLN-70"]["ready"], ["PLN-92"])
+        self.assertEqual(offers["PLN-70"]["run"]["current"], "PLN-90")
+        jobs.merges_stop(s, "PLN-70", "a conflict")  # a stopped run holds nothing back
+        self.assertEqual(jobs.merge_offers(listed, s["merges"], self.num)["PLN-70"]["ready"], ["PLN-90", "PLN-91", "PLN-92"])
+
+    def test_a_master_with_a_run_and_nothing_ready_is_still_offered(self):
+        s = {"jobs": []}
+        jobs.merges_start(s, "PLN-70", ["PLN-90"], [])
+        self.assertEqual(jobs.merge_offers([], s["merges"], self.num), {"PLN-70": {"ready": [], "skipped": [], "run": s["merges"]["PLN-70"]}})
+
+
 class OldFiles(unittest.TestCase):
     """State files that older kandalfs wrote load unchanged, and a look runs on them."""
 

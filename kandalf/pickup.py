@@ -758,13 +758,15 @@ def _begin(store, job, sessions, at):
     _report(store, job, ledger.begin(job, launched, at, "taken over from its handoff by a new session" if again else "picked up"), sessions)
 
 
-def tick(store, tiles, *, sessions: Sessions = SESSIONS) -> dict:
+def tick(store, tiles, *, sessions: Sessions = SESSIONS, snap=None) -> dict:
     """One look at the board. tiles: the In flight tiles now. Queues the ones that arrived (a
     paused one, to be taken over from its handoff), drops a waiting one that left again or
     became blocked (a paused one goes back to paused), pauses a session at work whose tile left In flight, as
     the Pause button does (not one told to merge, which moves its own tile to Done), notes each session as at work, idle or lost, moves a
     session whose tile changed model onto that model or repos onto those repos, and starts the oldest waiting job if
-    no session is at work. sessions: what it does to them (Sessions; the server's announces each start on its tile).
+    no session is at work, and moves each master's merge run on (_advance_merges). sessions: what it does to them
+    (Sessions; the server's announces each start on its tile). snap: the tiles.Snapshot the tiles came from, which
+    says whether a merged sub-story reached Done (read from disk when a run needs it and none is given).
     Returns the state."""
     now = sessions.now
     with ledger.Ledger(store).change() as state:
@@ -867,6 +869,7 @@ def tick(store, tiles, *, sessions: Sessions = SESSIONS) -> dict:
                     j.pop("want", None)
                 else:
                     j["want"] = names
+        _advance_merges(store, state, by_key, sessions, snap)
         return state
 
 
@@ -1175,6 +1178,105 @@ def reply(store, key: str, text: str, actions=(), *, sessions: Sessions = SESSIO
         ledger.close(job, ("merge" in actions or CLOSE in actions) and not interrupted)  # it may move its own tile to Done: tick leaves it to finish
         _report(store, job, line, sessions)
         return None
+
+
+# ---------- merging a master's finished sub-stories ----------
+MERGE_STEPS = ("squash", "push")  # what the Merge finished sub-stories button may do beside each merge
+
+
+def merge_order(store, keys: list, snap) -> list:
+    """The order a master's finished sub-stories are merged in: key order, except that one is
+    merged after any other of keys its tile says it is blocked by. A ring of blockers falls back
+    to key order."""
+    index = snap.index() if snap is not None else {}
+    rest, out = sorted(keys, key=store.num), []
+    while rest:
+        free = next((k for k in rest if not any(b in rest and b != k for b in index.get(k, {}).get("blockers", []))), rest[0])
+        out.append(free)
+        rest.remove(free)
+    return out
+
+
+def _send_merge(store, state, master: str, key: str, steps, sessions, snap):
+    """Send one sub-story of a run the reply its tile's Merge checkbox sends. None when it went;
+    otherwise why not, and the run has stopped there."""
+    why = reply(store, key, "", ["merge", *steps], sessions=sessions, snap=snap)
+    if why:
+        log(ledger.merges_stop(state, master, why))
+    return why
+
+
+def merge_finished(store, master: str, steps, *, sessions: Sessions = SESSIONS, snap=None) -> dict:
+    """The Merge finished sub-stories button on a master's tile: merge each of its sub-stories
+    whose session is ready for review and not at work (ledger.merge_offers), one at a time, in
+    merge_order, each told the steps (MERGE_STEPS) beside its merge. The first is sent its reply
+    now; tick sends the next once its tile is in Done. {"merging": the keys in order, "skipped":
+    the ready ones left out, with why}, or {"error": why not}."""
+    steps = list(steps or [])
+    wrong = [s for s in steps if s not in MERGE_STEPS]
+    if wrong:
+        return {"error": f"{', '.join(wrong)} is not a step: squash or push"}
+    steps = [s for s in MERGE_STEPS if s in steps]
+    snap = snap if snap is not None else reader.Snapshot.read(store)
+    with ledger.Ledger(store).change() as state:
+        run = state.get("merges", {}).get(master)
+        if run and run["state"] == "merging":
+            return {"error": f"already merging {run['current']}"}
+        offer = ledger.merge_offers(state["jobs"], state.get("merges", {}), store.num, state.get("inflight") or []).get(master)
+        if not offer or not offer["ready"]:
+            return {"error": f"none of {master}'s sub-stories is ready to merge"}
+        order = merge_order(store, offer["ready"], snap)
+        log(ledger.merges_start(state, master, order, steps))
+        why = _send_merge(store, state, master, order[0], steps, sessions, snap)
+        if why:
+            return {"error": why}
+        return {"merging": order, "skipped": offer["skipped"]}
+
+
+def _advance_merges(store, state, by_key: dict, sessions, snap):
+    """Move each master's merge run on, from tick: once the sub-story being merged has left In
+    flight for Done, the next is sent its merge, passing over any already in Done (merged by
+    hand). The run stops at one whose tile is still in flight with its session no longer at work
+    on the merge (stopped, paused, or given another message), whose tile left In flight for
+    anywhere but Done, or, when its turn comes, that left In flight, is no longer ready or is at
+    work. A stopped run is dropped once the sub-story it stopped at is done or gone."""
+    runs = state.get("merges", {})
+    if not runs:
+        return
+    if snap is None:
+        snap = reader.Snapshot.read(store)
+    index = snap.index()
+    done = lambda k: index.get(k, {}).get("done", False)
+    latest = {j["key"]: j for j in state["jobs"]}
+    for master in list(runs):
+        run = runs[master]
+        key, job = run["current"], latest.get(run["current"])
+        if run["state"] == "stopped":
+            if done(key) or key not in index:
+                ledger.merges_drop(state, master)
+            continue
+        if key in by_key:
+            if job is None or job["state"] != "started" or not job.get("closing"):
+                log(ledger.merges_stop(state, master, "its tile is still in In flight: its Handoff line says why"))
+            continue
+        if not done(key):
+            log(ledger.merges_stop(state, master, f"{key} left In flight without reaching Done"))
+            continue
+        nxt = ledger.merges_next(state, master)
+        while nxt is not None and done(nxt):
+            nxt = ledger.merges_next(state, master)
+        if nxt is None:
+            log(f"{master}: merged {', '.join(run['merged'])}")
+            continue
+        job = latest.get(nxt)
+        if nxt not in by_key:
+            log(ledger.merges_stop(state, master, f"{nxt} left In flight without reaching Done"))
+        elif job is None or not job.get("ready"):
+            log(ledger.merges_stop(state, master, f"{nxt} is no longer ready to merge"))
+        elif job["state"] not in ("idle", "lost") or job.get("pausing"):
+            log(ledger.merges_stop(state, master, f"{nxt} is at work"))
+        else:
+            _send_merge(store, state, master, nxt, run["steps"], sessions, snap)
 
 
 def _start_moved(store, job) -> bool:
@@ -1600,7 +1702,8 @@ def summary(store, *, sessions: Sessions = None) -> dict:
     carries its "view" (ledger.view): its label and the actions open to it. "boards" names the
     store's two board files ({build, plan}), and "renaming" is what the page says about the move
     to Plan and Build (renaming.notice), with the sessions as listed by sessions, or by default
-    as the ledger last saw them (seen_sessions)."""
+    as the ledger last saw them (seen_sessions). "merges" is what each master's tile offers to
+    merge (ledger.merge_offers)."""
     from . import renaming
     state = ledger.Ledger(store).read()
     jobs = [{k: v for k, v in j.items() if k != "text"} for j in state["jobs"]]
@@ -1613,4 +1716,5 @@ def summary(store, *, sessions: Sessions = None) -> dict:
     build, plan = store.boards
     notice = renaming.notice(store, sessions=sessions or Sessions(sessions=lambda: seen_sessions(state)))
     return {"enabled": why is None, "why": why, "jobs": jobs, "blocked": state.get("blocked", {}),
+            "merges": ledger.merge_offers(state["jobs"], state.get("merges", {}), store.num, state.get("inflight") or []),
             "boards": {"build": build, "plan": plan}, "renaming": notice}
