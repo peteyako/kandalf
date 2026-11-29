@@ -1250,6 +1250,26 @@ class Server(Repos):
         tile = tiles.Snapshot.read(self.store).tile("PLN-30").text
         return self.post("/api/pickup", {"key": "PLN-30", "discard": True, "tile": tile})
 
+    def test_merge_all_with_nothing_ready_is_refused(self):
+        status, reply = self.post("/api/pickup", {"key": "PLN-70", "mergeAll": True, "steps": []})
+        self.assertEqual(status, 409, reply)
+        self.assertEqual(reply["error"], "none of PLN-70's sub-stories is ready to merge")
+        self.assertIn("merges", reply)
+
+    def test_merge_all_hands_the_master_its_steps_and_the_board_to_merge_finished(self):
+        asked = []
+
+        def merge_finished(store, master, steps, *, sessions, snap):
+            asked.append((master, steps, sessions is self.sessions, snap.tile("PLN-30") is not None))
+            return {"merging": ["PLN-90", "PLN-91"], "skipped": []}
+
+        with mock.patch.object(pickup, "merge_finished", merge_finished):
+            status, reply = self.post("/api/pickup", {"key": "PLN-70", "mergeAll": True, "steps": ["squash"]})
+        self.assertEqual(status, 200, reply)
+        self.assertEqual(asked, [("PLN-70", ["squash"], True, True)])
+        self.assertEqual((reply["merging"], reply["skipped"]), (["PLN-90", "PLN-91"], []))
+        self.assertIn("jobs", reply)
+
     def test_deleting_a_tile_ends_its_draft(self):
         self.ask({"key": "PLN-30"})
         with jobs.Ledger(self.store).change() as state:

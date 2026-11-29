@@ -866,7 +866,8 @@ def watch_turn(store, ctx: dict):
         busy = ledger.Ledger(store).busy()
         if at is not None and settled and (at != ctx["seen"] or (busy and time.time() - ctx["last"] > PICKUP_RECHECK)):
             ctx["seen"], ctx["last"] = at, time.time()
-            pickup.tick(store, reader.Snapshot.read(store).in_flight(), sessions=SESSIONS)
+            snap = reader.Snapshot.read(store)
+            pickup.tick(store, snap.in_flight(), sessions=SESSIONS, snap=snap)
             tidy_stragglers(store, ctx["told"])
     except Exception as e:  # a bad look must not end the watch
         pickup.log(f"the look at {board.name} failed: {e}")
@@ -1639,6 +1640,12 @@ class Handler(BaseHTTPRequestHandler):
                 if why:
                     return self.send_json(409, {"error": why, **pickup_reply(self.store)})
                 return self.send_json(200, pickup_reply(self.store))
+            if data.get("mergeAll"):  # {key, mergeAll: true, steps: [squash, push]}: Merge finished sub-stories on a master's tile
+                done = pickup.merge_finished(self.store, data.get("key", ""), data.get("steps") or [], sessions=SESSIONS,
+                                             snap=self.snapshot(self.plans / self.store.build))
+                if "error" in done:
+                    return self.send_json(409, {"error": done["error"], **pickup_reply(self.store)})
+                return self.send_json(200, {**pickup_reply(self.store), **done})
             if data.get("queue"):  # {key, queue: true}: the Queue button on a paused story
                 if not pickup.requeue(self.store, data.get("key", ""), sessions=SESSIONS):
                     return self.send_json(409, {"error": "that tile has no paused session to queue", **pickup_reply(self.store)})

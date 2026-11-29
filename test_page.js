@@ -20,13 +20,14 @@ const page = new Function(
    let MODELS = ["opus", "sonnet"];
    const localStorage = null;  // the page's remembered settings: none here
    ${html.slice(start, end)}
-   return { cardMarkdown, movesWith, blockedBy, decisionLine, decisionOf, isDecisionCol, splitCard, sessionsOf, readyLine, inline, keyLinks, tileFacts, tileIndex, kidsOf, blocking, decisionsFor, blocksOf, inRing, optionsOf, draftOf, draftTag, optionRows, useText, faceBody, onlyOptionsDiffer, sectionIdMap, subTaskLines, pollsFor, blockerLines, blockerRowsHTML, answerKey, relatedTo, whereLabel, columnLayout, foldedTree, cardKey, sessionLine, storyParts, parse, modelOf, scrollPlaces, buildState, buildStats, withModel, baseOf, withBase, testsOf, withTests, inheritedTests, versionLabel, reposOf, withRepos, statusLine, readyLine, handoffLine, statusParts, statusToast, noteParts, pickupHintShows, readsAsBoard, pickupTag, wakeButton, queueButton, sessionState, wantsReply, canMessage, jobView, draftView, cardLook, replyHTML, isPickupColumn, isDoneCol, settingsHTML, settingsChanges, domainOf, domainName, tileDomains, mapGraph, mapLayout, mapStats, mapHideDone, mapToggle, mapShiftClick, combineShown, combineBody, combineDeleteNote, combineTitleHTML, suggestionFor, enterCommits, switchFills, mapKeepShown, mapBoxed, mapRegionAt, mapFiling, mapFiledText, mapPending, mapWithPending, mapSpelt, mapUndoable, organizeReviewHTML, organizeSend, organizeChangedText, organizeFiledText, splitLabel, splitReviewHTML, splitSend, splitCreatedText, splitOffered, agentMark, columnKind, kindTaken, doubledKinds, boardNames, boardLabel, ownName, pickable, boardOrder, renamingNotice, renamingHTML, namesMoved,
+   return { cardMarkdown, movesWith, blockedBy, decisionLine, decisionOf, isDecisionCol, splitCard, sessionsOf, readyLine, inline, keyLinks, tileFacts, tileIndex, kidsOf, blocking, decisionsFor, blocksOf, inRing, optionsOf, draftOf, draftTag, optionRows, useText, faceBody, onlyOptionsDiffer, sectionIdMap, subTaskLines, pollsFor, blockerLines, blockerRowsHTML, answerKey, relatedTo, whereLabel, columnLayout, foldedTree, cardKey, sessionLine, storyParts, parse, modelOf, scrollPlaces, buildState, buildStats, withModel, baseOf, withBase, testsOf, withTests, inheritedTests, versionLabel, reposOf, withRepos, statusLine, readyLine, handoffLine, statusParts, statusToast, noteParts, pickupHintShows, readsAsBoard, pickupTag, wakeButton, queueButton, sessionState, wantsReply, canMessage, jobView, draftView, cardLook, replyHTML, mergeAllHTML, isPickupColumn, isDoneCol, settingsHTML, settingsChanges, domainOf, domainName, tileDomains, mapGraph, mapLayout, mapStats, mapHideDone, mapToggle, mapShiftClick, combineShown, combineBody, combineDeleteNote, combineTitleHTML, suggestionFor, enterCommits, switchFills, mapKeepShown, mapBoxed, mapRegionAt, mapFiling, mapFiledText, mapPending, mapWithPending, mapSpelt, mapUndoable, organizeReviewHTML, organizeSend, organizeChangedText, organizeFiledText, splitLabel, splitReviewHTML, splitSend, splitCreatedText, splitOffered, agentMark, columnKind, kindTaken, doubledKinds, boardNames, boardLabel, ownName, pickable, boardOrder, renamingNotice, renamingHTML, namesMoved,
             setNames: n => applyNames(n),
             setRepos: list => { STORE_REPOS = list; },
             setTrunk: name => { STORE_TRUNK = name; },
             setFullSuite: on => { STORE_FULL_SUITE = on; },
             setPickupColumn: name => { STORE_PICKUP_COLUMN = name; },
             setUnmerged: map => { unmerged = map; },
+            setMerges: merges => { pickups.merges = merges; },
             setPickups: (jobs, blocked, enabled = true, drafts, draftsOff = null) => { pickups = { enabled, why: null, jobs, ...(blocked ? { blocked } : {}), ...(drafts ? { drafts, draftsOff } : {}) }; },
             cards: () => doc.sections.flatMap(s => s.cards.map(c => ({ column: s.name, card: c }))),
             section: name => doc.sections.find(s => s.name === name),
@@ -1785,4 +1786,53 @@ test("Split is offered only on a story the server would split: keyed, not a sub-
   for (const state of ["waiting", "paused", "started", "idle", "lost"])
     assert.equal(page.splitOffered("PLN-70", "PLN-70 **Dark mode.**", [{ key: "PLN-70", state }]), false, state);
   assert.equal(page.splitOffered("PLN-70", "PLN-70 **Dark mode.**", [{ key: "PLN-70", state: "done" }, { key: "PLN-71", state: "started" }]), true);
+});
+
+test("mergeAllHTML shows the button with the count when sub-stories are ready", () => {
+  page.setPickups([]);
+  page.setTrunk("main");
+  page.setMerges({ "PLN-70": { ready: ["PLN-90", "PLN-91"], skipped: [], run: null } });
+  const html = page.mergeAllHTML("PLN-70");
+  assert.match(html, /data-act="merge-all"/);
+  assert.match(html, /Merge finished sub-stories to main \(2\)/);
+  assert.match(html, /data-mstep="squash"/);
+  assert.match(html, /data-mstep="push"/);
+  assert.match(page.mergeAllHTML("PLN-70", "feature-x"), /to feature-x \(2\)/);  // its Base: branch
+});
+
+test("mergeAllHTML shows progress and no button while a run is merging", () => {
+  page.setPickups([]);
+  page.setTrunk("main");
+  page.setMerges({ "PLN-70": { ready: [], skipped: [], run: { state: "merging", current: "PLN-90", left: ["PLN-91"], merged: [], steps: [] } } });
+  const html = page.mergeAllHTML("PLN-70");
+  assert.match(html, /Merging PLN-90 into main · 1 more to go/);
+  assert.doesNotMatch(html, /data-act="merge-all"/);
+  page.setMerges({ "PLN-70": { ready: ["PLN-92"], skipped: [], run: { state: "merging", current: "PLN-91", left: [], merged: ["PLN-90"], steps: [] } } });
+  assert.match(page.mergeAllHTML("PLN-70"), /Merging PLN-91 into main</);  // the last: nothing more to go
+  assert.doesNotMatch(page.mergeAllHTML("PLN-70"), /data-act="merge-all"/);  // one run at a time
+});
+
+test("mergeAllHTML says where a stopped run stopped and offers the button again", () => {
+  page.setPickups([]);
+  page.setTrunk("main");
+  page.setMerges({ "PLN-70": { ready: ["PLN-90", "PLN-91"], skipped: [], run: { state: "stopped", current: "PLN-90", left: ["PLN-91"], merged: [], steps: [], why: "a <conflict>" } } });
+  const html = page.mergeAllHTML("PLN-70");
+  assert.match(html, /Stopped at PLN-90: a &lt;conflict&gt;/);
+  assert.match(html, /data-act="merge-all"/);
+});
+
+test("mergeAllHTML lists the sub-stories it leaves out", () => {
+  page.setPickups([]);
+  page.setTrunk("main");
+  page.setMerges({ "PLN-70": { ready: ["PLN-90"], skipped: [{ key: "PLN-92", why: "at work" }, { key: "PLN-93", why: "paused" }], run: null } });
+  assert.match(page.mergeAllHTML("PLN-70"), /Left out: PLN-92 \(at work\), PLN-93 \(paused\)/);
+});
+
+test("mergeAllHTML is empty for a master with nothing to offer", () => {
+  page.setPickups([]);
+  page.setTrunk("main");
+  assert.equal(page.mergeAllHTML("PLN-70"), "");  // a server that sends no merges
+  page.setMerges({});
+  assert.equal(page.mergeAllHTML("PLN-70"), "");
+  assert.equal(page.mergeAllHTML(""), "");
 });

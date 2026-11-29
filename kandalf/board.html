@@ -1058,6 +1058,11 @@ dialog#settingsDlg { width: min(560px, 94vw); }
 :root .session-reply .reply-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 :root .session-reply .reply-steps { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; flex: 1; }
 :root .session-reply .reply-steps label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+:root .merge-all { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 6px 0; font-size: 12px; }
+:root .merge-all .reply-steps { display: inline-flex; gap: 4px 12px; }
+:root .merge-all label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+:root .merge-all .merge-note { color: var(--muted); flex-basis: 100%; }
+:root .merge-all .merge-note.stopped { color: var(--danger); }
 :root .session-reply button[data-act="reply"] { margin-left: auto; }
 /* ---------- story map ---------- */
 .agent-icon { vertical-align: -2.5px; flex: none; }
@@ -1876,6 +1881,29 @@ const replyDrafts = {}, replyOpen = new Set();
 const logTexts = {};  // each open box's log as last fetched (/api/log), by key: refreshLogs keeps them current
 const wantsReply = job => !!job && canDo(job, "reply") && !canDo(job, "pause") && !!(job.waiting || job.ready);  // not one at work: nothing to answer yet
 const canMessage = job => !!job && canDo(job, "reply");
+// The Merge finished sub-stories row on a master's tile (pickup.py: merge_finished), from what
+// the server offers it (pickups.merges, ledger.merge_offers): while a run merges, which one and how
+// many are left; otherwise where the last run stopped, if it did, and the button, with Squash and
+// Push boxes, while sub-stories are ready. base: the master's Base: branch, else the trunk is named.
+// mergeAllSteps keeps the boxes ticked, by key, while the board is drawn again.
+const mergeAllSteps = {};
+function mergeAllHTML(key, base) {
+  const offer = key ? pickups.merges?.[key] : undefined;
+  if (!offer) return "";
+  const into = esc(base || STORE_TRUNK), run = offer.run;
+  if (run?.state === "merging") {
+    const more = run.left.length ? ` · ${run.left.length} more to go` : "";
+    return `<div class="merge-all"><span class="merge-note">Merging ${run.current} into ${into}${more}</span></div>`;
+  }
+  const ticked = mergeAllSteps[key] || [];
+  const box = (id, label) => `<label><input type="checkbox" data-mstep="${id}"${ticked.includes(id) ? " checked" : ""}> ${label}</label>`;
+  const stopped = run?.state === "stopped" ? `<span class="merge-note stopped">Stopped at ${run.current}: ${esc(run.why || "")}</span>` : "";
+  const left = offer.skipped.length ? `<span class="merge-note">Left out: ${offer.skipped.map(s => `${s.key} (${esc(s.why)})`).join(", ")}</span>` : "";
+  const button = offer.ready.length
+    ? `<span class="reply-steps">${box("squash", "Squash")}${box("push", "Push")}</span><button type="button" data-act="merge-all" data-key="${key}" title="${esc(`Each of ${offer.ready.join(", ")} is sent, by its own session, the merge its own box sends, one at a time`)}">Merge finished sub-stories to ${into} (${offer.ready.length})</button>`
+    : "";
+  return `<div class="merge-all" data-key="${key}">${stopped}${button}${left}</div>`;
+}
 function replyHTML(job) {
   const draft = replyDrafts[job.key] || { text: "", steps: [] };
   const atWork = canDo(job, "pause");
@@ -3054,7 +3082,7 @@ function renderCard(c, sec) {
   const counts = [kids.length ? kidCount(kids) : "", subs.length ? `${done}/${subs.length} sub-tasks` : "", gates ? "tests and review to go" : forReview ? "ready for review" : ""].filter(Boolean).join(" · ");
   el.innerHTML = `<div class="kind">${kids.length ? "Master story" : "Story"}</div><div class="title">${inline(title)}</div>${blockerRowsHTML(key, renderIndex)}
     ${about ? `<div class="desc">${inline(about)}</div>` : ""}
-    ${readyHTML}${sessionHTML(session, key)}
+    ${readyHTML}${sessionHTML(session, key)}${mergeAllHTML(key, base)}
     <div class="progress${gates ? " gates" : forReview ? " review" : ""}" data-count="${bar.n}/${bar.of}" title="${bar.n} of ${bar.of} ${bar.what} done${gates ? ", but not ready for review yet: its tests and review are still to finish" : forReview ? ", and ready for review" : ""}"><span style="width:${(100 * bar.n / bar.of).toFixed(0)}%"></span></div>
     <div class="meta">${check}${keyTag}<button class="expand" data-act="expand">${open ? "▾" : "▸"} ${counts}</button></div>
     ${open && folded.length ? `<div class="fold"></div>` : ""}
@@ -3653,6 +3681,13 @@ boardEl.addEventListener("click", e => {
   const col = e.target.closest(".column"), sec = col && findSec(col.dataset.id);
   const cardEl = e.target.closest(".card");
   if (pickMode && cardEl) { if (!e.target.classList.contains("pick")) e.preventDefault(); e.stopPropagation(); return togglePick(cardEl); }  // the checkbox ticks itself; the rest of the card is a click on it  // Select: a click ticks the card
+  if (e.target.closest(".merge-all")) {  // ticking or pressing Merge finished sub-stories doesn't open the tile
+    e.stopPropagation();
+    const row = e.target.closest(".merge-all"), box = e.target.closest("input[data-mstep]");
+    if (box) mergeAllSteps[row.dataset.key] = [...row.querySelectorAll("input[data-mstep]:checked")].map(b => b.dataset.mstep);
+    if (act === "merge-all") mergeAll(e.target.dataset.key);
+    return;
+  }
   if (e.target.closest(".session-reply")) {  // typing, ticking or folding the message box doesn't open the tile
     e.stopPropagation();
     noteReplyToggle(e);
@@ -4778,7 +4813,7 @@ async function sendDraft(body) {
     const r = await fetch(`/api/draft?file=${encodeURIComponent(file)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key, ...body }) });
     const j = await r.json();
     if (!r.ok) return flash((body.stop ? "Stop failed: " : "Draft failed: ") + (j.error || r.status));
-    pickups = { enabled: j.enabled, why: j.why ?? null, jobs: j.jobs, blocked: j.blocked ?? pickups.blocked, drafts: j.drafts, draftsOff: j.draftsOff ?? null, organize: j.organize ?? null, split: j.split ?? null };
+    pickups = { enabled: j.enabled, why: j.why ?? null, jobs: j.jobs, blocked: j.blocked ?? pickups.blocked, drafts: j.drafts, draftsOff: j.draftsOff ?? null, organize: j.organize ?? null, split: j.split ?? null, merges: j.merges ?? null };
     if (!body.stop) { againOpen.delete(key); delete draftNotes[key]; }
     render();
   } catch { flash("Draft failed: server down?"); }
@@ -5192,7 +5227,7 @@ const pickupId = job => `${job.key}@${job.at}`;
 async function postPickup(body, failed = `${AGENT} wasn't started`) {
   const r = await fetch("/api/pickup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json();
-  if (j.jobs) { pickups = { enabled: j.enabled, why: j.why ?? null, jobs: j.jobs, blocked: j.blocked ?? pickups.blocked, drafts: j.drafts, draftsOff: j.draftsOff ?? null, boards: j.boards, renaming: j.renaming ?? null, organize: j.organize ?? null, split: j.split ?? null }; render(); }
+  if (j.jobs) { pickups = { enabled: j.enabled, why: j.why ?? null, jobs: j.jobs, blocked: j.blocked ?? pickups.blocked, drafts: j.drafts, draftsOff: j.draftsOff ?? null, boards: j.boards, renaming: j.renaming ?? null, organize: j.organize ?? null, split: j.split ?? null, merges: j.merges ?? null }; render(); }
   return r.ok ? j : (flash(`${failed}: ` + (j.error || r.status)), null);
 }
 const startPickup = key => postPickup({ key });
@@ -5217,6 +5252,14 @@ async function sendReply(form, only) {
   const j = await postPickup({ key, reply: text, steps }, "Not sent").catch(() => (flash("Not sent: server down?"), null));
   if (j) { delete replyDrafts[key]; replyOpen.delete(key); render(); if (dlg.open && dlg.dataset.mode === "view") setCardMode("view"); flash(`Sent to ${AGENT} on ${key}` + (steps.length ? ` (${steps.join(", ")})` : "") + "."); }
   setStatus(j ? "Sent to " + key : "Not sent", !j);
+}
+// Merge finished sub-stories (pickup.py: merge_finished): the server sends the first its merge now, and the rest in turn.
+async function mergeAll(key) {
+  const steps = mergeAllSteps[key] || [];
+  setStatus(`Merging ${key}'s finished sub-stories…`);
+  const j = await postPickup({ key, mergeAll: true, steps }, "Not merged").catch(() => (flash("Not merged: server down?"), null));
+  if (j) { delete mergeAllSteps[key]; render(); flash(`Merging ${j.merging.join(", ")} in turn` + (steps.length ? ` (${steps.join(", ")})` : "") + "."); }
+  setStatus(j ? `Merging ${key}'s sub-stories` : "Not merged", !j);
 }
 // The reply box keeps its draft as it is typed and ticked, ⌘↵ or Ctrl+↵ sends, and a tile isn't
 // dragged from inside it (so text can be selected).
