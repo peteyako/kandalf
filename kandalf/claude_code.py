@@ -199,7 +199,13 @@ def screen_tail(output: str, limit: int = 220) -> str:
 
 
 # ---------- a session's transcript ----------
-PROJECTS = Path.home() / ".claude" / "projects"  # where Claude Code keeps each session's transcript, a .jsonl by full id
+def projects_folder(env) -> Path:
+    """Where Claude Code keeps each session's transcript, a .jsonl by full id: projects/ in its
+    config folder, which CLAUDE_CONFIG_DIR moves from ~/.claude."""
+    return Path(env.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser() / "projects"
+
+
+PROJECTS = projects_folder(os.environ)
 TOOL_ARGS = ("command", "file_path", "path", "pattern", "url", "query", "description", "prompt", "skill")  # a tool call's telling input
 RESULT_LINES, LINE_CUT = 6, 240  # how much of a tool's result the log shows
 
@@ -251,6 +257,17 @@ def _record_lines(record: dict) -> list:
             shown = lines[:RESULT_LINES] + ([f"… +{len(lines) - RESULT_LINES} lines"] if len(lines) > RESULT_LINES else [])
             out += [("  ⎿  " if n == 0 else "     ") + line for n, line in enumerate(shown)]
     return out
+
+
+def resumable(session: str) -> bool:
+    """Whether a session's conversation (by full id) can be resumed: its transcript is there.
+    A resume of one whose transcript is gone still hands back an id, but the copy dies at once
+    ("source session ... not found"). True when there is no transcripts folder to look in."""
+    if not session or "/" in session:
+        return False
+    if not PROJECTS.is_dir():
+        return True
+    return any(PROJECTS.glob(f"*/{session}.jsonl"))
 
 
 def transcript(session: str, limit: int = 400):

@@ -182,6 +182,10 @@ class Tree(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.top = Path(tmp.name).resolve()
+        # No transcripts folder to look in: every conversation counts as resumable, and your own is never read.
+        p = mock.patch.object(agent, "PROJECTS", self.top / "no-projects")
+        p.start()
+        self.addCleanup(p.stop)
         for name in ("myapp", "api", "web"):
             repo = self.top / name
             repo.mkdir()

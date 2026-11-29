@@ -556,10 +556,11 @@ def as_story(store, repo, job=None, tile_text: str = ""):
     return replace(repo, trunk=story_trunk(store, repo, job, tile_text))
 
 
-def start(store, job, again: bool = False) -> dict:
+def start(store, job, again: bool = False, told: str = None) -> dict:
     """Start a new background session for the job. The fields to set on the job: started,
     with the session id, branch and worktree; or failed, with the error. again: it takes over
-    from a session that can't be resumed (prompt)."""
+    from a session that can't be resumed (prompt). told: what it is told after the prompt, after
+    a blank line (a reply its old session couldn't take)."""
     repos, error = resolve_repos(store, job.get("want"))
     if error:
         return {"state": "failed", "error": error}
@@ -572,17 +573,21 @@ def start(store, job, again: bool = False) -> dict:
     before = _cuts_of(store, job)
     every = cuts + [c for c in before if c["name"] not in wanted_now]
     here = {**job, "worktree": str(path), "repos": every}
-    return _launch(store, job, session_args(job), path, prompt(store, here, name, path, again),
+    text = prompt(store, here, name, path, again) + (f"\n\n{told}" if told else "")
+    return _launch(store, job, session_args(job), path, text,
                    {"branch": name, "worktree": str(path), "repos": every}, extra_dirs(store, here))
 
 
 def resume(store, job, text: str = None) -> dict:
     """Continue the job's own conversation in the background, under the same session id (a
     copy, with a new id, if the CLI says the old one is still running), on the job's model.
-    text: what it is told (default: that it was restarted). Fields as start."""
+    text: what it is told (default: that it was restarted). Fields as start. Failed, with
+    nothing run, when its conversation is gone (agent.resumable)."""
     path = Path(job.get("worktree") or "")
     if not job.get("session") or not path.is_dir():
         return {"state": "failed", "error": "no session or worktree to resume"}
+    if not agent.resumable(job["session"]):
+        return {"state": "failed", "error": "its conversation is gone"}
     model = ["--model", job["model"]] if job.get("model") else []
     return _launch(store, job, ["--resume", job["session"], *model], path, text or RESUME.format(key=job["key"]), {},
                    extra_dirs(store, job))
@@ -686,8 +691,8 @@ class Sessions:
                 raise TypeError(f"a sessions adapter has no {name!r}: it has {', '.join(self.EFFECTS)}")
             setattr(self, name, effect)
 
-    def start(self, store, job, again=False) -> dict:
-        return start(store, job, again)
+    def start(self, store, job, again=False, told=None) -> dict:
+        return start(store, job, again, told)
 
     def resume(self, store, job, text: str = None) -> dict:
         return resume(store, job, text)
@@ -1139,7 +1144,9 @@ def reply(store, key: str, text: str, actions=(), *, sessions: Sessions = SESSIO
     session at work is interrupted: stopped mid-step, and told to act on it and carry on. An
     idle one is stopped first, as Continue does, and a gone one is resumed. Not for a paused or
     pausing story, which has Continue. None when it was sent; otherwise why not. The job is as it was, but
-    for a session that was stopped and then couldn't be resumed: that one is gone (lost).
+    for a session that was stopped and then neither resumed nor taken over: that one is gone (lost).
+    A session whose conversation is gone, or won't resume, is taken over by a new session in its
+    worktree (start, again), given the reply after its take-over prompt.
     snap: the tiles.Snapshot of the board's files, which says whether a sub-story's merge is its
     master's last, and what the "Tests:" lines say (reply_text)."""
     text, actions = (text or "").strip(), list(actions or [])
@@ -1166,14 +1173,18 @@ def reply(store, key: str, text: str, actions=(), *, sessions: Sessions = SESSIO
                 sessions.stop(job["id"])
             except (OSError, subprocess.SubprocessError) as e:
                 return f"its session couldn't be stopped to take the reply: {e}"
-        told = sessions.resume(store, job, told_first(store, job, reply_text(store, job, text, actions, interrupted, snap)))
-        if told["state"] != "started":
-            why = told.get("error") or "the conversation couldn't be resumed"
-            if job["state"] in ("started", "idle"):  # it was stopped to take the reply: it is gone now
-                ledger.lose(job)
-                return f"not sent: {why}. Its session was stopped to take the reply; Continue on its tile resumes it"
-            return f"not sent: {why}"
-        line = ledger.begin(job, told, sessions.now(), "given your reply" + (f" ({', '.join(s for s in ACTIONS if s in actions)})" if actions else ""))
+        said = told_first(store, job, reply_text(store, job, text, actions, interrupted, snap))
+        told, how = sessions.resume(store, job, said), "given your reply"
+        if told["state"] != "started":  # its conversation is gone, or won't resume: a new session takes over, given the reply
+            taken = sessions.start(store, job, True, said)
+            if taken["state"] != "started":
+                why = taken.get("error") or told.get("error") or "the conversation couldn't be resumed"
+                if job["state"] in ("started", "idle"):  # it was stopped to take the reply: it is gone now
+                    ledger.lose(job)
+                    return f"not sent: {why}. Its session was stopped to take the reply; Continue on its tile resumes it"
+                return f"not sent: {why}"
+            told, how = taken, f"taken over by a new session ({told.get('error') or 'its conversation could not be resumed'}) to take your reply"
+        line = ledger.begin(job, told, sessions.now(), how + (f" ({', '.join(s for s in ACTIONS if s in actions)})" if actions else ""))
         job.pop("waiting", None)
         ledger.close(job, ("merge" in actions or CLOSE in actions) and not interrupted)  # it may move its own tile to Done: tick leaves it to finish
         _report(store, job, line, sessions)

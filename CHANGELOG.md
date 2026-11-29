@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A reply to a session whose conversation can't be resumed, and each merge **Merge finished sub-stories** sends to one, starts a new session in the same worktree that takes over from the tile and is given the reply, instead of being lost. A Claude Code conversation whose transcript is gone from `~/.claude/projects` (`kandalf attach`: "source session … not found") is no longer resumed into a copy that dies at once; Continue takes it over straight away.
 - A master's tile has **Merge finished sub-stories to dev** (its trunk or `Base:` branch), with **Squash** and **Push** boxes: it merges each sub-story that is ready for review, one at a time, by sending each one's own session the reply its Merge box sends (`POST /api/pickup` with `mergeAll`). The order is key order, with a sub-story merged after any it is blocked by. The next is sent once the last one's tile is in Done; a merge that doesn't land (its session stops with the tile in flight, or the tile leaves In flight for anywhere but Done) stops the run, and the tile says where. Press it again for the ones ready since.
 
 ## 1.3.5

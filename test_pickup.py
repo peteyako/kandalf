@@ -76,10 +76,12 @@ class Fake(pickup.Sessions):
     def why(self, sid):
         return self.asking.get(sid)
 
-    def start(self, store, job, again=False):
+    def start(self, store, job, again=False, told=None):
         self.n += 1
         sid = f"s{self.n}"
         self.started.append(job["key"] + ("*" if again else ""))
+        if told is not None:
+            self.told.append(told)
         self.live.add(sid)
         return {"state": "started", "id": sid, "session": sid + "-full"}
 
@@ -175,6 +177,33 @@ Tests: PLN-75 is a sub-story of PLN-70, so run only the tests that cover what it
 class Reading(unittest.TestCase):
     def setUp(self):
         self.store = stores.Store(tempfile.mkdtemp())
+
+    def test_a_conversation_with_a_transcript_is_resumable_and_one_without_is_not(self):
+        projects = Path(tempfile.mkdtemp())
+        (projects / "p").mkdir()
+        (projects / "p" / "abc.jsonl").write_text("{}\n", encoding="utf-8")
+        with mock.patch.object(agent, "PROJECTS", projects):
+            self.assertTrue(agent.resumable("abc"))
+            self.assertFalse(agent.resumable("gone"))
+            self.assertFalse(agent.resumable("../p/abc"))
+
+    def test_the_transcripts_folder_follows_claude_config_dir(self):
+        self.assertEqual(agent.projects_folder({"CLAUDE_CONFIG_DIR": "/x/claude-work"}), Path("/x/claude-work/projects"))
+        self.assertEqual(agent.projects_folder({}), Path.home() / ".claude" / "projects")
+
+    def test_a_conversation_is_taken_as_resumable_when_there_is_no_projects_folder(self):
+        with mock.patch.object(agent, "PROJECTS", Path(tempfile.mkdtemp()) / "nowhere"):
+            self.assertTrue(agent.resumable("abc"))
+
+    def test_an_agent_with_no_check_takes_every_conversation_as_resumable(self):
+        with mock.patch.object(agents, "_module", lambda: copilot_cli):
+            self.assertTrue(agents.resumable("abc"))
+
+    def test_resume_refuses_a_conversation_that_is_gone(self):
+        job = {"key": "PLN-01", "session": "s1-full", "worktree": tempfile.mkdtemp()}
+        with mock.patch.object(agents, "resumable", lambda session: False), \
+             mock.patch.object(agents, "start", lambda *a, **k: self.fail("the CLI was run")):
+            self.assertEqual(pickup.resume(self.store, job, "hello"), {"state": "failed", "error": "its conversation is gone"})
 
     def test_the_in_flight_tiles_are_the_keyed_ones_in_that_column(self):
         tiles = in_flight(self.store, PLANS)
@@ -1088,8 +1117,32 @@ class Queue(unittest.TestCase):
         self.fake.idle.add("s1")
         self.fake.asking["s1"] = "question"
         self.tick(one)
-        why = self.reply("PLN-01", "hello", resume=lambda store, job, text=None: {"state": "failed", "error": "no such conversation"})
+        with mock.patch.object(self.fake, "start", lambda store, job, again=False, told=None: {"state": "failed", "error": "no worktree"}):
+            why = self.reply("PLN-01", "hello", resume=lambda store, job, text=None: {"state": "failed", "error": "no such conversation"})
         self.assertIn("Continue", why)
+        self.assertEqual(self.jobs(), [("PLN-01", "lost")])
+
+    def test_a_reply_whose_conversation_is_gone_is_taken_over_by_a_new_session(self):
+        self.tick("## In flight\n")
+        one = "## In flight\n\n- [ ] PLN-01 **One.**\n"
+        self.tick(one)
+        self.fake.live.clear()
+        self.tick(one)
+        why = self.reply("PLN-01", "hello", resume=lambda store, job, text=None: {"state": "failed", "error": "its conversation is gone"})
+        self.assertIsNone(why)
+        self.assertEqual(self.fake.started, ["PLN-01", "PLN-01*"])
+        self.assertIn("hello", self.fake.told[-1])
+        self.assertEqual(self.jobs(), [("PLN-01", "started")])
+
+    def test_a_reply_whose_take_over_cannot_start_either_is_not_sent(self):
+        self.tick("## In flight\n")
+        one = "## In flight\n\n- [ ] PLN-01 **One.**\n"
+        self.tick(one)
+        self.fake.idle.add("s1")
+        self.tick(one)
+        with mock.patch.object(self.fake, "start", lambda store, job, again=False, told=None: {"state": "failed", "error": "no worktree"}):
+            why = self.reply("PLN-01", "hello", resume=lambda store, job, text=None: {"state": "failed", "error": "its conversation is gone"})
+        self.assertIn("not sent", why)
         self.assertEqual(self.jobs(), [("PLN-01", "lost")])
 
     def test_a_reply_to_a_gone_session_resumes_it_without_stopping_anything(self):
@@ -1152,8 +1205,9 @@ class Queue(unittest.TestCase):
         self.tick(one)
         self.fake.live.clear()
         self.tick(one)
-        why = self.reply("PLN-01", "hello", resume=lambda store, job, text=None: {"state": "failed", "error": "no such conversation"})
-        self.assertIn("no such conversation", why)
+        with mock.patch.object(self.fake, "start", lambda store, job, again=False, told=None: {"state": "failed", "error": "no worktree"}):
+            why = self.reply("PLN-01", "hello", resume=lambda store, job, text=None: {"state": "failed", "error": "no such conversation"})
+        self.assertIn("not sent: no worktree", why)
         self.assertEqual(self.jobs(), [("PLN-01", "lost")])
 
     def test_a_paused_story_can_be_queued_again_and_is_taken_over_in_its_turn(self):
@@ -1521,6 +1575,23 @@ class MergeAll(unittest.TestCase):
         self.tick()
         self.assertEqual(self.merge()["merging"], ["PLN-90", "PLN-91"])
         self.assertEqual(self.the_run()["state"], "merging")
+
+    def test_a_merge_run_takes_over_a_sub_story_whose_conversation_is_gone(self):
+        self.started("PLN-90", "PLN-91")
+        gone = self.sid("PLN-91")
+        real = self.fake.resume
+
+        def resume(store, job, text=None):
+            if job["id"] == gone:
+                return {"state": "failed", "error": "its conversation is gone"}
+            return real(store, job, text)
+
+        with mock.patch.object(self.fake, "resume", resume):
+            self.merge()
+            self.land("PLN-90")
+        self.assertEqual(self.fake.started[-1], "PLN-91*")
+        self.assertIn("fast-forward main to it", self.fake.told[-1])
+        self.assertEqual((self.the_run()["state"], self.the_run()["current"]), ("merging", "PLN-91"))
 
     def test_summary_offers_the_merge_on_the_master(self):
         self.started("PLN-90", "PLN-91")

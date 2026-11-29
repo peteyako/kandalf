@@ -64,6 +64,13 @@ def transcript(sid: str, session: str = None, limit: int = 400):
     return claude_code.transcript(session, limit)
 
 
+def resumable(session: str) -> bool:
+    """Whether a session's conversation (by full id) can still be resumed, as the agent in use
+    can tell: True for one that has no way to tell."""
+    check = getattr(_module(), "resumable", None)
+    return True if check is None else check(session)
+
+
 def open_session(sid: str) -> int:
     """kandalf attach: open the session sid, whichever agent started it."""
     for mod in (copilot_cli, agy_cli):
