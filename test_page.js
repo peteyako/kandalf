@@ -20,7 +20,7 @@ const page = new Function(
    let MODELS = ["opus", "sonnet"];
    const localStorage = null;  // the page's remembered settings: none here
    ${html.slice(start, end)}
-   return { cardMarkdown, movesWith, blockedBy, decisionLine, decisionOf, isDecisionCol, splitCard, sessionsOf, readyLine, inline, keyLinks, tileFacts, tileIndex, kidsOf, blocking, decisionsFor, blocksOf, inRing, optionsOf, draftOf, draftTag, optionRows, useText, faceBody, onlyOptionsDiffer, sectionIdMap, subTaskLines, pollsFor, blockerLines, blockerRowsHTML, answerKey, relatedTo, whereLabel, columnLayout, foldedTree, cardKey, sessionLine, storyParts, parse, modelOf, scrollPlaces, buildState, buildStats, withModel, baseOf, withBase, testsOf, withTests, inheritedTests, versionLabel, reposOf, withRepos, statusLine, readyLine, handoffLine, statusParts, statusToast, noteParts, pickupHintShows, readsAsBoard, pickupTag, wakeButton, queueButton, sessionState, wantsReply, canMessage, jobView, draftView, cardLook, replyHTML, mergeAllHTML, isPickupColumn, isDoneCol, settingsHTML, settingsChanges, domainOf, domainName, tileDomains, mapGraph, mapLayout, mapStats, mapHideDone, mapToggle, mapShiftClick, combineShown, combineBody, combineDeleteNote, combineTitleHTML, suggestionFor, enterCommits, switchFills, mapKeepShown, mapBoxed, mapRegionAt, mapFiling, mapFiledText, mapPending, mapWithPending, mapSpelt, mapUndoable, organizeReviewHTML, organizeSend, organizeChangedText, organizeFiledText, splitLabel, splitReviewHTML, splitSend, splitCreatedText, splitOffered, agentMark, columnKind, kindTaken, doubledKinds, boardNames, boardLabel, ownName, pickable, boardOrder, renamingNotice, renamingHTML, namesMoved,
+   return { cardMarkdown, movesWith, blockedBy, decisionLine, decisionOf, isDecisionCol, splitCard, sessionsOf, readyLine, inline, keyLinks, tileFacts, tileIndex, kidsOf, blocking, decisionsFor, blocksOf, inRing, optionsOf, draftOf, draftTag, optionRows, useText, faceBody, onlyOptionsDiffer, sectionIdMap, subTaskLines, pollsFor, blockerLines, blockerRowsHTML, answerKey, relatedTo, whereLabel, columnLayout, foldedTree, cardKey, sessionLine, storyParts, parse, modelOf, scrollPlaces, buildState, buildStats, withModel, baseOf, withBase, testsOf, withTests, inheritedTests, versionLabel, reposOf, withRepos, statusLine, readyLine, handoffLine, statusParts, statusToast, noteParts, pickupHintShows, readsAsBoard, pickupTag, wakeButton, queueButton, sessionState, wantsReply, canMessage, jobView, draftView, cardLook, replyHTML, mergeAllHTML, isPickupColumn, isDoneCol, settingsHTML, settingsChanges, modelField, domainOf, domainName, tileDomains, mapGraph, mapLayout, mapStats, mapHideDone, mapToggle, mapShiftClick, combineShown, combineBody, combineDeleteNote, combineTitleHTML, suggestionFor, enterCommits, switchFills, mapKeepShown, mapBoxed, mapRegionAt, mapFiling, mapFiledText, mapPending, mapWithPending, mapSpelt, mapUndoable, organizeReviewHTML, organizeSend, organizeChangedText, organizeFiledText, splitLabel, splitReviewHTML, splitSend, splitCreatedText, splitOffered, agentMark, columnKind, kindTaken, doubledKinds, boardNames, boardLabel, ownName, pickable, boardOrder, renamingNotice, renamingHTML, namesMoved,
             setNames: n => applyNames(n),
             setRepos: list => { STORE_REPOS = list; },
             setTrunk: name => { STORE_TRUNK = name; },
@@ -757,6 +757,24 @@ test("a text setting with suggestions gets its own pick list, with examples for 
   assert.match(wt, /Beside the project/);
   assert.match(picks("model"), /data-value="opus"[\s\S]*data-value="sonnet"/);  // the agent's models
   assert.doesNotMatch(out, /data-pick="trunk"/);  // no branches known: nothing to pick from
+});
+
+test("the Model field follows the Agent field: that agent's models to pick, and its default once the model is left alone", () => {
+  const view = { ...SETTINGS_VIEW, agents: { claude: { model: "opus", models: ["opus", "sonnet", "haiku", "fable"] }, agy: { model: "auto", models: ["auto", "gemini-4-argon-high"] } } };
+  const picks = view => view.match(/<div class="spicks" id="picks-model"[\s\S]*?<\/div>/)[0];
+  assert.match(picks(page.settingsHTML(view)), /data-value="haiku"/);  // the store's agent's, from the view
+  const agy = page.modelField(view, "agy", "opus");
+  assert.equal(agy.value, "");  // the switch drops board.json's model: the new agent's default runs
+  assert.match(agy.placeholder, /auto/);
+  assert.match(agy.picks, /data-value="auto"[\s\S]*data-value="gemini-4-argon-high"/);
+  assert.doesNotMatch(agy.picks, /data-value="opus"/);
+  assert.equal(page.modelField(view, "agy", "gemini-4-argon-high").value, "gemini-4-argon-high");  // one typed is kept
+  const back = page.modelField(view, "claude", "");
+  assert.equal(back.value, "opus");
+  assert.equal(back.placeholder, "");
+  const ctl = { parallel: { value: "3" }, pickup: { checked: true }, agent: { value: "agy" }, model: { value: "" }, trunk: { value: "main" } };
+  const form = { querySelector: sel => ctl[sel.match(/name="(\w+)"/)[1]] };
+  assert.deepEqual(page.settingsChanges(view, form), { agent: "agy" });  // no model sent with the switch
 });
 
 // ---------- story map ----------

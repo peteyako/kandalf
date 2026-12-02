@@ -89,6 +89,25 @@ def models() -> list:
     return list(_module().MODELS)
 
 
+def known_models(name: str) -> list:
+    """Every model name the agent name knows: its MODELS and its short names (ALIASES)."""
+    mod = MODULES[name]
+    return list(dict.fromkeys([*mod.MODELS, *getattr(mod, "ALIASES", {})]))
+
+
+def model_problem(name: str, model: str):
+    """Why model is not one for the agent name, in a sentence, when another agent knows it and
+    name doesn't (Copilot's "auto" for Claude); else None. A name no agent lists is taken as a
+    full model id and passed on."""
+    if model in known_models(name):
+        return None
+    others = [other for other in MODULES if other != name and model in known_models(other)]
+    if not others:
+        return None
+    return (f'Model "{model}" is for {" and ".join(others)}, not {name}: '
+            f'{name} has {", ".join(MODULES[name].MODELS)}, or a full model id.')
+
+
 def trust(app) -> str:
     """What to do once in a repo before the agent's first session there."""
     return _module().TRUST.format(app=app)

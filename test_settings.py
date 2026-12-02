@@ -170,6 +170,37 @@ class Settings(unittest.TestCase):
                     settings.apply(s, {"worktree": bad})
                 self.assertNotIn("worktree", self.on_disk())
 
+    def test_a_model_only_another_agent_has_is_refused(self):
+        s = self.store({})
+        before = self.file.read_text(encoding="utf-8")
+        with self.assertRaises(settings.SettingsError) as c:
+            settings.apply(s, {"model": "auto"})
+        self.assertIn("auto", str(c.exception))
+        self.assertIn("opus", str(c.exception))  # says what claude has
+        self.assertEqual(self.file.read_text(encoding="utf-8"), before)
+
+    def test_a_model_sent_with_an_agent_switch_is_checked_against_the_new_agent(self):
+        self.addCleanup(agent.use, "claude")
+        s = self.store({"agent": "agy", "model": "argon"})
+        with self.assertRaises(settings.SettingsError):
+            settings.apply(s, {"agent": "claude", "model": "auto"})
+        self.assertEqual(self.on_disk(), {"agent": "agy", "model": "argon"})
+        settings.apply(s, {"agent": "claude", "model": "sonnet"})
+        self.assertEqual(self.on_disk(), {"agent": "claude", "model": "sonnet"})
+        settings.apply(s, {"agent": "agy", "model": "argon"})  # a short name counts as the agent's
+        self.assertEqual(self.on_disk(), {"agent": "agy", "model": "argon"})
+
+    def test_a_model_no_agent_lists_is_taken_as_a_full_id(self):
+        s = self.store({})
+        settings.apply(s, {"model": "claude-opus-5-5[1m]"})
+        self.assertEqual(s.model, "claude-opus-5-5[1m]")
+
+    def test_the_view_gives_each_agents_models_and_default(self):
+        v = settings.view(self.store({}))
+        self.assertEqual(v["agents"]["agy"]["model"], "auto")
+        self.assertIn("gemini-4-argon-high", v["agents"]["agy"]["models"])
+        self.assertEqual(v["agents"]["claude"], {"model": "opus", "models": ["opus", "sonnet", "haiku", "fable"]})
+
     def test_switching_the_agent_is_refused_while_a_session_is_live(self):
         s = self.store({"pickup": True})
         pickup.save(s, {"inflight": [], "jobs": [{"key": "PLN-01", "state": "started", "id": "s1"}]})

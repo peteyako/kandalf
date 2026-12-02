@@ -106,7 +106,8 @@ def _reloaded(store):
 
 def view(store) -> dict:
     """What the panel shows: the raw values board.json sets, the ones in force, the defaults,
-    the field rules, the read-only settings, and a sentence on why pickup or board.json is off."""
+    the field rules, each agent's models and default (so the Model field can follow the Agent
+    field), the read-only settings, and a sentence on why pickup or board.json is off."""
     from .serve import mtime
     f = store.dir / CONFIG
     unread = None
@@ -120,6 +121,7 @@ def view(store) -> dict:
         "effective": _effective(store),
         "defaults": _defaults(store),
         "fields": EDITABLE,
+        "agents": {name: {"model": mod.MODEL, "models": list(mod.MODELS)} for name, mod in agent.MODULES.items()},
         "readonly": {"name": store.name, "key": store.key, "port": store.port, "folder": str(store.dir),
                      "app": str(store.app) if store.app else None,
                      "repos": [{"name": r.name, "trunk": r.trunk} for r in store.repos],
@@ -169,6 +171,10 @@ def apply(store, changes: dict) -> list:
     change is refused."""
     for key, value in changes.items():
         _check(store, key, value)
+    if changes.get("model"):  # checked against the agent it will run on, a new one when this switches it
+        why = agent.model_problem((changes["agent"] or "claude") if "agent" in changes else store.agent, changes["model"])
+        if why:
+            raise SettingsError(why)
     if (store.dir / CONFIG).is_file():
         _read(store)
     rest = dict(changes)

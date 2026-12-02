@@ -2848,7 +2848,7 @@ function mapLayout(graph) {
 // What a text setting's pick list offers, as [{value, label, example}]: the agent's models, the app's
 // branches, or a few places for worktrees, each with where PLN-12's would go in this app.
 function settingPicks(k, view) {
-  if (k === "model") return MODELS.map(value => ({ value }));
+  if (k === "model") return (view.agents?.[view.effective.agent]?.models || MODELS).map(value => ({ value }));
   if (k === "trunk") return STORE_BRANCHES.map(value => ({ value }));
   if (k !== "worktree") return [];
   const app = String(view.readonly?.app || "myapp").split("/").filter(Boolean).pop(), key = `${KEY.toLowerCase()}-12`;
@@ -2857,6 +2857,19 @@ function settingPicks(k, view) {
           ["{app}-{key}", "Beside the project"],
           ["worktrees/{app}-{key}", "In a worktrees/ folder beside the project"]]
     .map(([value, label]) => ({ value, label, example: at(value) }));
+}
+// One option of a text setting's pick list, marked when it is the field's value v.
+const settingPickHTML = (o, v) => `<button type="button" role="option" data-value="${esc(o.value)}"${o.value === v ? ' aria-selected="true"' : ""}><span class="sval">${esc(o.value)}</span>${o.label ? `<span class="slab">${esc(o.label)}</span>` : ""}${o.example ? `<span class="sex">${esc(o.example)}</span>` : ""}</button>`;
+// What the Model field holds once the Agent field says name, from what it holds now (typed):
+// {value, placeholder, picks}. Switching the agent drops board.json's model (settings.py), so a
+// model left as it was empties and the new agent's default shows in its place; one typed is
+// kept (the server says if it isn't the new agent's). picks: that agent's models as options.
+function modelField(view, name, typed) {
+  const a = view.agents?.[name] || { model: view.defaults.model, models: MODELS };
+  const home = name === view.effective.agent, untouched = typed === "" || typed === view.effective.model;
+  const value = !untouched ? typed : home ? view.effective.model : "";
+  return { value, placeholder: home ? "" : `${a.model} (${name}'s default)`,
+           picks: a.models.map(m => settingPickHTML({ value: m }, value)).join("") };
 }
 // The settings panel: board.json's editable settings, one row each (settings.py: EDITABLE).
 function settingsHTML(view) {
@@ -2876,7 +2889,7 @@ function settingsHTML(view) {
     }
     const box = `<input type="text" ${n} value="${esc(String(v))}" autocomplete="off" spellcheck="false">`, list = settingPicks(k, view);
     if (!list.length) return box;
-    const pick = o => `<button type="button" role="option" data-value="${esc(o.value)}"${o.value === v ? ' aria-selected="true"' : ""}><span class="sval">${esc(o.value)}</span>${o.label ? `<span class="slab">${esc(o.label)}</span>` : ""}${o.example ? `<span class="sex">${esc(o.example)}</span>` : ""}</button>`;
+    const pick = o => settingPickHTML(o, v);
     return `<span class="scombo">${box}<button type="button" class="spick" data-pick="${esc(k)}" aria-haspopup="listbox" aria-label="Choose ${esc(f.label)}" title="Choose">▾</button></span>`
       + `<div class="spicks" id="picks-${esc(k)}" popover role="listbox" aria-label="${esc(f.label)}">${list.map(pick).join("")}</div>`;
   };
@@ -4574,6 +4587,15 @@ $("#settingsBody").addEventListener("pointerdown", e => {  // before the press c
 }, true);
 $("#settingsBody").addEventListener("scroll", () => $("#settingsBody").querySelectorAll(".spicks:popover-open").forEach(placePicks));
 settingsDlg.addEventListener("close", () => render());  // the board waited while the panel was open
+$("#settingsBody").addEventListener("change", e => {  // the Model field follows the Agent field (modelField)
+  if (e.target.name !== "agent") return;
+  const box = $("#settingsForm").querySelector('[name="model"]'), list = $("#picks-model");
+  if (!box) return;
+  const f = modelField(settingsView, e.target.value, box.dataset.reset ? "" : box.value);
+  box.value = f.value;
+  box.placeholder = f.placeholder;
+  if (list) list.innerHTML = f.picks;
+});
 $("#settingsBody").addEventListener("click", e => {
   const b = e.target.closest("[data-reset]");
   if (!b) return;
