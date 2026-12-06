@@ -20,7 +20,7 @@ const page = new Function(
    let MODELS = ["opus", "sonnet"];
    const localStorage = null;  // the page's remembered settings: none here
    ${html.slice(start, end)}
-   return { cardMarkdown, movesWith, blockedBy, decisionLine, decisionOf, isDecisionCol, splitCard, sessionsOf, readyLine, inline, keyLinks, tileFacts, tileIndex, kidsOf, blocking, decisionsFor, blocksOf, inRing, optionsOf, draftOf, draftTag, optionRows, useText, faceBody, onlyOptionsDiffer, sectionIdMap, subTaskLines, pollsFor, blockerLines, blockerRowsHTML, answerKey, relatedTo, whereLabel, columnLayout, foldedTree, cardKey, sessionLine, storyParts, parse, modelOf, scrollPlaces, buildState, buildStats, withModel, baseOf, withBase, testsOf, withTests, inheritedTests, versionLabel, reposOf, withRepos, statusLine, readyLine, handoffLine, statusParts, statusToast, noteParts, pickupHintShows, readsAsBoard, pickupTag, wakeButton, queueButton, sessionState, wantsReply, canMessage, jobView, draftView, cardLook, replyHTML, mergeAllHTML, isPickupColumn, isDoneCol, settingsHTML, settingsChanges, modelField, domainOf, domainName, tileDomains, mapGraph, mapLayout, mapStats, mapHideDone, mapToggle, mapShiftClick, combineShown, combineBody, combineDeleteNote, combineTitleHTML, suggestionFor, enterCommits, switchFills, mapKeepShown, mapBoxed, mapRegionAt, mapFiling, mapFiledText, mapPending, mapWithPending, mapSpelt, mapUndoable, organizeReviewHTML, organizeSend, organizeChangedText, organizeFiledText, splitLabel, splitReviewHTML, splitSend, splitCreatedText, splitOffered, agentMark, columnKind, kindTaken, doubledKinds, boardNames, boardLabel, ownName, pickable, boardOrder, renamingNotice, renamingHTML, namesMoved,
+   return { cardMarkdown, movesWith, blockedBy, decisionLine, decisionOf, isDecisionCol, splitCard, sessionsOf, readyLine, inline, keyLinks, tileFacts, tileIndex, kidsOf, blocking, decisionsFor, blocksOf, inRing, optionsOf, draftOf, draftTag, optionRows, useText, faceBody, onlyOptionsDiffer, sectionIdMap, subTaskLines, pollsFor, blockerLines, blockerRowsHTML, answerKey, relatedTo, whereLabel, columnLayout, foldedTree, cardKey, sessionLine, storyParts, parse, modelOf, taskOf, dueOf, isTask, scrollPlaces, buildState, buildStats, withModel, withTask, withDue, taskBoxState, dialogPlain, baseOf, withBase, testsOf, withTests, inheritedTests, versionLabel, reposOf, withRepos, statusLine, readyLine, handoffLine, statusParts, statusToast, noteParts, pickupHintShows, readsAsBoard, pickupTag, wakeButton, queueButton, sessionState, wantsReply, canMessage, jobView, draftView, cardLook, replyHTML, mergeAllHTML, isPickupColumn, isDoneCol, settingsHTML, settingsChanges, modelField, domainOf, domainName, tileDomains, mapGraph, mapLayout, mapStats, mapHideDone, mapToggle, mapShiftClick, combineShown, combineBody, combineDeleteNote, combineTitleHTML, suggestionFor, enterCommits, switchFills, mapKeepShown, mapBoxed, mapRegionAt, mapFiling, mapFiledText, mapPending, mapWithPending, mapSpelt, mapUndoable, organizeReviewHTML, organizeSend, organizeChangedText, organizeFiledText, splitLabel, splitReviewHTML, splitSend, splitCreatedText, splitOffered, dueLook, dueTag, taskTag, cardPlain, dueSortKey: c => SORTS.due(c), DUE_SOON_DAYS, agentMark, columnKind, kindTaken, doubledKinds, boardNames, boardLabel, ownName, pickable, boardOrder, renamingNotice, renamingHTML, namesMoved,
             setNames: n => applyNames(n),
             setRepos: list => { STORE_REPOS = list; },
             setTrunk: name => { STORE_TRUNK = name; },
@@ -77,7 +77,7 @@ test("the index is this board as it reads now, plus the server's word on the oth
   page.open("build.md", PLANS, SERVER);
   const index = page.tileIndex();
   assert.deepEqual([...index.keys()].sort(), ["PLN-100", "PLN-41", "PLN-60", "PLN-70", "PLN-74", "PLN-75", "PLN-81"]);
-  assert.deepEqual(index.get("PLN-74"), { title: "Colour tokens", file: "build.md", column: "Done", done: true, parent: "PLN-70", mentions: ["PLN-70", "PLN-99"], blockers: [], decision: null, domain: null });
+  assert.deepEqual(index.get("PLN-74"), { title: "Colour tokens", file: "build.md", column: "Done", done: true, parent: "PLN-70", mentions: ["PLN-70", "PLN-99"], blockers: [], task: false, decision: null, domain: null });
   assert.equal(index.get("PLN-75").done, false);
   assert.equal(index.get("PLN-81").file, "plan.md");
 });
@@ -957,6 +957,8 @@ const bodyLines = md => md.split("\n").slice(1);
 const READERS = {
   model: md => page.modelOf(md) || null,
   base: md => page.baseOf(md) || null,
+  task: md => page.taskOf(md),
+  due: md => page.dueOf(md),
   tests: md => page.testsOf(md) || null,
   domain: md => page.domainOf(md) || null,
   repos: md => page.reposOf(md).length ? page.reposOf(md) : null,
@@ -966,6 +968,23 @@ const READERS = {
 };
 // The page reads a session line for its id; the branch and cuts are the server's (tiles.session).
 const sessionOf = md => { const m = bodyLines(md).map(page.sessionLine).find(Boolean); return m ? m.id : null; };
+
+test("a sub-story of a task is a task", () => {
+  page.open("build.md", "## A\n\n- [ ] PLN-01 **Renew.**\n  Task\n- [ ] PLN-02 **Step.** Part of PLN-01.\n- [ ] PLN-03 **Other.**\n", {});
+  const index = page.tileIndex();
+  assert.equal(index.get("PLN-01").task, true);
+  assert.equal(index.get("PLN-02").task, false);
+  assert.equal(page.isTask("PLN-01", index), true);
+  assert.equal(page.isTask("PLN-02", index), true);
+  assert.equal(page.isTask("PLN-03", index), false);
+  assert.equal(page.isTask("PLN-99", index), false);
+});
+
+test("a sub-story of a task on another board is a task", () => {
+  const master = { title: "Renew", file: "plan.md", column: "A", done: false, parent: null, mentions: [], blockers: [], task: true };
+  page.open("build.md", "## A\n\n- [ ] PLN-02 **Step.** Part of PLN-01.\n", { "PLN-01": master });
+  assert.equal(page.isTask("PLN-02", page.tileIndex()), true);
+});
 
 test("each line in tile_cases.json says what the case says", () => {
   for (const c of CASES.lines) {
@@ -1865,4 +1884,136 @@ test("mergeAllHTML is empty for a master with nothing to offer", () => {
   page.setMerges({});
   assert.equal(page.mergeAllHTML("PLN-70"), "");
   assert.equal(page.mergeAllHTML(""), "");
+});
+
+test("dueLook says when a tile is due, and how soon", () => {
+  assert.deepEqual(page.dueLook("2026-12-15", "2026-12-05", false), { cls: "due", text: "due Dec 15" });
+  assert.deepEqual(page.dueLook("2026-12-08", "2026-12-05", false), { cls: "due-soon", text: "due Dec 8" });
+  assert.deepEqual(page.dueLook("2026-12-09", "2026-12-05", false), { cls: "due", text: "due Dec 9" });
+  assert.deepEqual(page.dueLook("2026-12-05", "2026-12-05", false), { cls: "due-soon", text: "due today" });
+  assert.deepEqual(page.dueLook("2026-12-01", "2026-12-05", false), { cls: "overdue", text: "overdue \u00b7 Dec 1" });
+  assert.equal(page.dueLook("2026-12-01", "2026-12-05", true).cls, "");
+  assert.equal(page.dueLook("2026-12-08", "2026-12-05", true).cls, "");
+  assert.equal(page.dueLook("2026-12-15", "2027-01-02", false).cls, "overdue");
+});
+
+test("a due chip and a task tag are spans, and none without a date or a task", () => {
+  assert.match(page.dueTag("2026-12-01", "2026-12-05", false), /class="due overdue"/);
+  assert.equal(page.dueTag(null, "2026-12-05", false), "");
+  assert.match(page.taskTag(true), /class="tag-task"/);
+  assert.equal(page.taskTag(false), "");
+});
+
+test("Sort by due date puts the soonest first and a tile with no date last", () => {
+  const tile = (key, due) => ({ text: `**${key}.** T`, body: due ? [`  Due: ${due}`] : [], check: false });
+  const keys = [tile("PLN-01", null), tile("PLN-02", "2026-12-20"), tile("PLN-03", "2026-12-06")].map(c => ({ c, k: page.dueSortKey(c) }));
+  assert.ok(keys[2].k < keys[1].k && keys[1].k < keys[0].k);
+  assert.equal(keys[0].k, Infinity);
+});
+
+const taskIndex = text => { page.open("build.md", text); return page.tileIndex(); };
+const TASKS = `# Plans
+
+## To do
+
+- [ ] PLN-80 **Call the bank.**
+  Task
+- [ ] PLN-81 **Sub of task.** Part of PLN-80.
+- [ ] PLN-82 **Code it.**
+`;
+
+test("a task with no live job is plain, and one with a live job is drawn as a story", () => {
+  const index = taskIndex(TASKS);
+  assert.equal(page.cardPlain("PLN-80", index, undefined), true);
+  assert.equal(page.cardPlain("PLN-80", index, { key: "PLN-80", state: "failed" }), true);
+  assert.equal(page.cardPlain("PLN-80", index, { key: "PLN-80", state: "started" }), false);
+  assert.equal(page.cardPlain("PLN-80", index, { key: "PLN-80", state: "paused" }), false);
+  assert.equal(page.cardPlain("PLN-81", index, undefined), true);
+  assert.equal(page.cardPlain("PLN-82", index, undefined), false);
+  assert.equal(page.cardPlain(null, index, undefined, "- [ ] **No key.**\n  Task"), true);
+  assert.equal(page.cardPlain(null, index, undefined, "- [ ] **No key.**"), false);
+});
+
+test("a task and a sub-story of a task are not offered Split", () => {
+  taskIndex(TASKS);
+  assert.equal(page.splitOffered("PLN-80", "- [ ] PLN-80 **Call the bank.**\n  Task", []), false);
+  assert.equal(page.splitOffered("PLN-81", "- [ ] PLN-81 **Sub of task.** Part of PLN-80.", []), false);
+  assert.equal(page.splitOffered("PLN-82", "- [ ] PLN-82 **Code it.**", []), true);
+});
+
+test("a task's Task and Due lines are not part of its description", () => {
+  const card = { text: "PLN-80 **Call the bank.**", body: ["  Task", "  Due: 2026-12-15", "  Ring them."], check: false };
+  assert.deepEqual(page.storyParts(card, "To do").desc, ["Ring them."]);
+});
+
+test("a due chip is drawn once as due, and a done tile's is plain only in a Done column", () => {
+  assert.equal(page.dueTag("2026-12-15", "2026-12-05", false), `<span class="due" title="Due 2026-12-15">due Dec 15</span>`);
+  assert.match(page.dueTag("2026-12-05", "2026-12-05", false), /class="due due-soon"/);
+});
+
+test("withTask puts one Task line before the first sub-task and takes it off", () => {
+  const md = "PLN-01 **One.**\n  What it is.\n  - [ ] **Step.**";
+  const on = page.withTask(md, true);
+  assert.equal(on, "PLN-01 **One.**\n  What it is.\n  Task\n  - [ ] **Step.**");
+  assert.equal(page.withTask(on, true), on);  // twice on is one line
+  assert.equal(page.withTask(on, false), md);
+  assert.equal(page.withTask(md, false), md);
+});
+
+test("withDue puts a Due line where a Model line goes, replaces it, and an empty date removes it", () => {
+  const md = "PLN-01 **One.**\n  What it is.\n  - [ ] **Step.**";
+  const set = page.withDue(md, "2026-12-15");
+  assert.equal(set, "PLN-01 **One.**\n  What it is.\n  Due: 2026-12-15\n  - [ ] **Step.**");
+  assert.equal(page.withDue(set, "2027-01-02"), set.replace("2026-12-15", "2027-01-02"));
+  assert.equal(page.withDue(set, ""), md);
+  assert.equal(page.withDue("PLN-02 **Two.**", "2026-12-15"), "PLN-02 **Two.**\n  Due: 2026-12-15");
+});
+
+test("withDue replaces or removes a malformed Due line rather than adding a second", () => {
+  const md = "PLN-01 **One.**\n  What it is.\n  Due: next week\n  - [ ] **Step.**";
+  assert.equal(page.withDue(md, "2026-12-15"), "PLN-01 **One.**\n  What it is.\n  Due: 2026-12-15\n  - [ ] **Step.**");
+  assert.equal(page.withDue(md, ""), "PLN-01 **One.**\n  What it is.\n  - [ ] **Step.**");
+});
+
+test("the task box is disabled, with the reason, while a session, draft, split or merge run holds the tile", () => {
+  page.open("build.md", "# Plans\n\n## In flight\n\n- [ ] PLN-70 **Master.**\n  - [ ] **Step.**\n- [ ] PLN-71 **Kid.**\n  Part of PLN-70.\n- [ ] PLN-72 **Alone.**\n\n## Done\n");
+  const free = page.taskBoxState("PLN-72", [], [], null, {});
+  assert.deepEqual(free, { disabled: false, why: "" });
+  assert.equal(page.taskBoxState("PLN-72", [{ key: "PLN-99", state: "started" }], [], null, {}).disabled, false);  // another tile's job
+  for (const state of ["started", "paused", "idle", "lost"]) {
+    const s = page.taskBoxState("PLN-72", [{ key: "PLN-72", state }], [], null, {});
+    assert.equal(s.disabled, true);
+    assert.match(s.why, /^PLN-72 has a session at work: tick this once it ends\.$/);
+  }
+  assert.equal(page.taskBoxState("PLN-72", [{ key: "PLN-72", state: "failed" }], [], null, {}).disabled, false);
+  assert.match(page.taskBoxState("PLN-72", [], [{ key: "PLN-72", state: "working" }], null, {}).why, /draft/);
+  assert.match(page.taskBoxState("PLN-72", [], [], { key: "PLN-72", state: "ready" }, {}).why, /split/);
+  assert.equal(page.taskBoxState("PLN-72", [], [], { key: "PLN-71", state: "working" }, {}).disabled, false);
+  assert.match(page.taskBoxState("PLN-70", [], [], null, { "PLN-70": { run: { state: "merging" } } }).why, /merging/);
+  assert.equal(page.taskBoxState("PLN-70", [], [], null, { "PLN-70": { run: { state: "finished" }, ready: [] } }).disabled, false);
+  const kid = page.taskBoxState("PLN-70", [{ key: "PLN-71", state: "started" }], [], null, {});  // a sub-story's job counts for its master
+  assert.equal(kid.disabled, true);
+  assert.match(kid.why, /PLN-71 has a session/);
+});
+
+test("the dialog's code fields follow the text in the dialog, with the saved board's masters", () => {
+  page.open("build.md", "# Plans\n\n## In flight\n\n- [ ] PLN-80 **Plain.**\n  What.\n- [ ] PLN-81 **Saved task.**\n  Task\n- [ ] PLN-82 **Kid of task.**\n  Part of PLN-81.\n");
+  const idx = page.tileIndex(), md = "PLN-80 **Plain.**\n  What.", saved = "PLN-81 **Saved task.**\n  Task";
+  assert.equal(page.dialogPlain("PLN-80", md, idx, undefined), false);
+  assert.equal(page.dialogPlain("PLN-80", page.withTask(md, true), idx, undefined), true);  // ticked, not yet saved
+  assert.equal(page.dialogPlain("PLN-81", saved, idx, undefined), true);
+  assert.equal(page.dialogPlain("PLN-81", page.withTask(saved, false), idx, undefined), false);  // unticked, not yet saved
+  assert.equal(page.dialogPlain("PLN-82", "PLN-82 **Kid of task.**\n  Part of PLN-81.", idx, undefined), true);  // through its master
+  assert.equal(page.dialogPlain("PLN-80", page.withTask(md, true), idx, { state: "started" }), false);  // a live job keeps them
+  assert.equal(page.dialogPlain(null, "**New.**\n  Task", idx, undefined), true);
+  assert.equal(page.splitOffered("PLN-81", page.withTask(saved, false), []), true);  // Split follows the unticked box
+  assert.equal(page.splitOffered("PLN-82", "PLN-82 **Kid of task.**\n  Part of PLN-81.", []), false);
+});
+
+test("the task box counts a sub-story's draft and says a waiting job is queued", () => {
+  page.open("build.md", "# Plans\n\n## In flight\n\n- [ ] PLN-70 **Master.**\n  - [ ] **Step.**\n- [ ] PLN-71 **Kid.**\n  Part of PLN-70.\n");
+  const s = page.taskBoxState("PLN-70", [], [{ key: "PLN-71", state: "working" }], null, {});
+  assert.equal(s.disabled, true);
+  assert.match(s.why, /PLN-71 has a draft/);
+  assert.equal(page.taskBoxState("PLN-71", [{ key: "PLN-71", state: "waiting" }], [], null, {}).why, "PLN-71 is queued for a session: tick this once it leaves the queue.");
 });

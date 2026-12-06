@@ -107,6 +107,10 @@ html, body { height: 100%; margin: 0; }
 :root[data-theme="classic"] .card.done .key { text-decoration: line-through; }
 :root[data-theme="classic"] .prio { font-size: 11px; font-weight: 700; padding: 0 5px; border-radius: 3px; white-space: nowrap; color: var(--p); background: color-mix(in srgb, var(--p) 14%, transparent); }
 :root[data-theme="classic"] .est { font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+:root .due, :root .tag-task { font-size: 11px; white-space: nowrap; color: var(--muted); }
+:root .due-soon { color: var(--p2, #c25100); font-weight: 600; }
+:root .due.overdue { color: var(--warn, #c9372c); font-weight: 600; }
+:root .tag-task { border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; }
 :root[data-theme="classic"] .linked { display: inline-flex; align-items: center; color: var(--accent); cursor: help; }
 :root[data-theme="classic"] .linked svg { width: 12px; height: 12px; }
 :root[data-theme="classic"] .model { font-size: 11px; font-weight: 600; white-space: nowrap; color: var(--muted); }
@@ -1284,7 +1288,8 @@ applyTheme(themeNow, accentNow);
   <label id="colSortLabel" class="hint">Sort <select id="colSort" title="Order tiles in every column (display only; the file keeps its order)">
     <option value="file">Board order</option><option value="prio">Priority, highest first</option>
     <option value="est-asc">Estimate, shortest first</option><option value="est-desc">Estimate, longest first</option>
-    <option value="filed-new">First committed, newest first</option><option value="filed-old">First committed, oldest first</option></select></label>
+    <option value="filed-new">First committed, newest first</option><option value="filed-old">First committed, oldest first</option>
+    <option value="due">Due date, soonest first</option></select></label>
   <label id="listSortLabel" class="hint" hidden>Sort <select id="listSort" title="Order the archive (display only; the file keeps its order)">
     <option value="file">Newest archived</option><option value="desc">Key, high to low</option><option value="asc">Key, low to high</option></select></label>
   <span id="themePick"><label class="hint">Theme <select id="themeSel" title="The board's look, remembered in this browser"></select></label><span id="accentSel" role="group" aria-label="Accent colour"></span><button type="button" id="modeBtn"></button></span>
@@ -1316,11 +1321,13 @@ applyTheme(themeNow, accentNow);
         <option value="P3">= P3 Medium</option><option value="P4">↓ P4 Low</option></select></label>
       <label class="field">Estimate <input type="text" id="cardEst" placeholder="none" title="Wall-clock time: hours (4h), days of 24 h (1.5d) or weeks (1w); a range like 12-18h works"></label>
       <label class="field">Column <select id="cardCol"></select></label>
+      <label class="field" id="cardDueLabel" title="The day this tile is due (the Due line on the tile); empty is none">Due <input type="date" id="cardDue"></label>
       <label class="field" id="cardModelLabel" title="The model the agent's session for this story runs on, when the tile is picked up from In flight">Model <select id="cardModel"></select></label>
       <label class="field" id="cardBaseLabel" title="The branch the agent's session cuts this story from and merges it into (the Base line on the tile); empty is the store's trunk">Base <input type="text" id="cardBase" list="cardBaseList" autocomplete="off" spellcheck="false"><datalist id="cardBaseList"></datalist></label>
       <span id="cardRepos" class="repos-pick field-wide hidden" title="The repos the agent's session for this story works in (the Repos line on the tile)">Repos <span id="cardReposBoxes"></span></span>
       <div class="card-checks">
         <label><input type="checkbox" id="cardCheck"> Checked off</label>
+        <label id="cardTaskLabel"><input type="checkbox" id="cardTask"> Not for an agent (task)</label>
         <label id="cardTestsLabel" title="Merging this story from the board runs the full suite on the trunk afterwards (the Tests line on the tile); unticked, only the tests for what it changes run"><input type="checkbox" id="cardTests"> Full suite on merge</label>
       </div>
     </div>
@@ -1564,12 +1571,12 @@ const keyList = keys => keys.length > 1 ? keys.slice(0, -1).join(", ") + " and "
 // ---------- master tiles, sub-stories and related tiles ----------
 // None of this moves a tile. The index holds every keyed tile: the ones on this board as
 // they read right now, and the server's word (serverTiles) on the other boards' tiles.
-let serverTiles = {};  // {"PLN-NN": {title, file, column, done, parent, mentions, blockers, decision, tests, domain}} (tiles.py: Snapshot.index)
+let serverTiles = {};  // {"PLN-NN": {title, file, column, done, parent, mentions, blockers, decision, tests, domain, task, rev}} (tiles.py: Snapshot.index)
 const byKeyOrder = (a, b) => a.localeCompare(b, undefined, { numeric: true });
 // What a tile's own text says: its master, and the other keys it names.
 function tileFacts(key, text) {
   const parent = [...withoutOptions(text).matchAll(PART_RE)].map(m => m[1]).find(k => k !== key) ?? null;
-  return { parent, mentions: [...new Set(text.match(KEY_ANY_RE) || [])].filter(k => k !== key).sort(byKeyOrder), blockers: blockedBy(key, text) };
+  return { parent, mentions: [...new Set(text.match(KEY_ANY_RE) || [])].filter(k => k !== key).sort(byKeyOrder), blockers: blockedBy(key, text), task: taskOf(text) };
 }
 function tileIndex() {
   const index = new Map();
@@ -1590,6 +1597,12 @@ function tileIndex() {
     if (p === k) t.parent = null;
   }
   return index;
+}
+// Whether a tile, or any master up its parents, is a task (tiles.py: Snapshot.is_task). Stops on a ring.
+function isTask(key, index) {
+  const seen = new Set();
+  for (let k = key; k && !seen.has(k) && index.has(k); k = index.get(k).parent) { if (index.get(k).task) return true; seen.add(k); }
+  return false;
 }
 // A master's sub-stories: the tiles that say they are part of it, in key order.
 const kidsOf = (key, index) => !key ? [] : [...index].filter(([, t]) => t.parent === key).map(([k, t]) => ({ key: k, ...t })).sort((a, b) => byKeyOrder(a.key, b.key));
@@ -2084,6 +2097,7 @@ const SORTS = {
   "est-desc": c => -(estHours(splitCard(c.text).est) ?? -Infinity),
   "filed-new": c => -filedAt(c),
   "filed-old": c => filedAt(c),
+  due: c => { const d = dueOf(cardMarkdown(c)); return d ? Date.parse(d) : Infinity; },  // no date sorts last
 };
 const fmtFiled = c => { const t = firstCommitted[splitCard(c.text).key]; return t ? "First committed " + new Date(t * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "Not committed yet"; };
 const sortCards = cards => colSort in SORTS ? cards.slice().sort((a, b) => SORTS[colSort](a) - SORTS[colSort](b)) : cards;
@@ -2122,6 +2136,44 @@ const BASE_RE = /^[ \t]+base:[ \t]*`?([A-Za-z0-9_][A-Za-z0-9._\/-]*?)`?\.?[ \t]*
 // full suite on the trunk; without one the tile takes its master's, else the store's setting
 // (tiles.py: TESTS_RE, tests). The dialog's "Full suite on merge" box writes and removes it.
 const TESTS_RE = /^[ \t]+tests:[ \t]*`?(full|affected)`?\.?[ \t]*$/i;  // tiles.py: TESTS_RE
+// A "Task" line says the tile is a task: never given to an agent (tiles.py: TASK_RE, is_task). A "Due: 2026-12-15"
+// line says when it is due, only if that is a real calendar date (tiles.py: DUE_RE, due).
+const TASK_RE = /^[ \t]+task\.?[ \t]*$/im;
+const DUE_RE = /^[ \t]+due:[ \t]*`?(\d{4}-\d\d-\d\d)`?\.?[ \t]*$/im;
+const taskOf = md => TASK_RE.test(md || "");
+function dueOf(md) {
+  const m = (md || "").match(DUE_RE);
+  if (!m) return null;
+  const [y, mo, d] = m[1].split("-").map(Number), at = new Date(Date.UTC(y, mo - 1, d));
+  return y >= 1000 && at.getUTCFullYear() === y && at.getUTCMonth() === mo - 1 && at.getUTCDate() === d ? m[1] : null;
+}
+// How a due date looks on a card, from today's date (the browser's, YYYY-MM-DD): "due Dec 15", amber from
+// DUE_SOON_DAYS before ("due today" on the day), red and "overdue · Dec 1" once past, and plain once the tile is done.
+const DUE_SOON_DAYS = 3;
+function dueLook(date, today, done) {
+  const day = iso => Date.UTC(...iso.split("-").map((n, i) => i === 1 ? n - 1 : +n)), left = Math.round((day(date) - day(today)) / 864e5);
+  const [, m, d] = date.split("-"), short = `${MONTHS[+m - 1]} ${+d}`;
+  if (done) return { cls: "", text: left < 0 ? `overdue \u00b7 ${short}` : left === 0 ? "due today" : `due ${short}` };
+  if (left < 0) return { cls: "overdue", text: `overdue \u00b7 ${short}` };
+  if (left === 0) return { cls: "due-soon", text: "due today" };
+  return { cls: left <= DUE_SOON_DAYS ? "due-soon" : "due", text: `due ${short}` };
+}
+const dueTag = (date, today, done) => { if (!date) return ""; const l = dueLook(date, today, done); return `<span class="${l.cls === "due" ? "due" : "due" + (l.cls ? " " + l.cls : "")}" title="Due ${date}">${l.text}</span>`; };
+// Today in the browser's own time zone, YYYY-MM-DD (a due date is a calendar day, not a UTC instant).
+const localToday = () => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`; };
+const taskTag = isTask => isTask ? `<span class="tag-task" title="A task: no agent is given it">task</span>` : "";
+// The job states in which a session is, or is queued to be, at work on a tile (the Split rule's list too).
+const LIVE_JOB_STATES = ["waiting", "paused", "started", "idle", "lost"];
+// Whether a card is drawn without its code parts (session block, reply box, Status/Continue/Pause/Merge buttons,
+// unmerged outline, pickup tag): a task, or a sub-story of one, with no live job. One with a live job is drawn as
+// a story, so what runs can still be seen and stopped. md is for a tile with no key.
+const cardPlain = (key, index, job, md) => (key ? isTask(key, index) : taskOf(md)) && !(job && LIVE_JOB_STATES.includes(job.state));
+// Whether the dialog draws a tile's code fields (Model, Base, Repos, Full suite on merge, Split) away: the text in the
+// dialog says Task, or its master (on the saved board) is a task, and no live job is at work on it. job is its own job.
+function dialogPlain(key, md, index, job) {
+  const parent = key ? tileFacts(key, md).parent : null;
+  return (taskOf(md) || (!!parent && isTask(parent, index))) && !(job && LIVE_JOB_STATES.includes(job.state));
+}
 const BRANCH_NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9._\/-]*$/;
 const reposIn = line => {
   const m = line.match(REPOS_RE), names = [];
@@ -2140,16 +2192,32 @@ function withSessions(body, n) {
   return lines;
 }
 const modelOf = md => md.split("\n").slice(1).map(line => line.match(MODEL_RE)).find(Boolean)?.[1] || "";
-function withModel(md, model) {
-  const lines = md.split("\n"), at = lines.findIndex((line, i) => i > 0 && MODEL_RE.test(line));
-  if (at >= 0 && model) lines[at] = "  Model: " + model;
+// The tile with its own line (Model, Task, or Due: date) put in, or taken off, where withModel puts a Model line:
+// after the description, before the first sub-task. A line already there is replaced, never doubled.
+function withLine(md, re, line) {
+  const lines = md.split("\n"), at = lines.findIndex((l, i) => i > 0 && re.test(l));
+  if (at >= 0 && line) lines[at] = line;
   else if (at >= 0) lines.splice(at, 1);
-  else if (model) {
-    // After the description (and the session line), before the first sub-task.
-    const sub = lines.findIndex((line, i) => i > 0 && /^  [-*] /.test(line));
-    lines.splice(sub >= 0 ? sub : lines.length, 0, "  Model: " + model);
+  else if (line) {
+    const sub = lines.findIndex((l, i) => i > 0 && /^  [-*] /.test(l));
+    lines.splice(sub >= 0 ? sub : lines.length, 0, line);
   }
   return lines.join("\n");
+}
+const withModel = (md, model) => withLine(md, MODEL_RE, model ? "  Model: " + model : "");
+const withTask = (md, on) => withLine(md, TASK_RE, on ? "  Task" : "");
+const withDue = (md, date) => withLine(md, /^[ \t]+due:/i, date ? "  Due: " + date : "");  // any own-line Due:, a malformed one too
+// Whether the dialog's task box may be changed for the tile with this key, from the page's live data
+// (pickups.jobs, pickups.drafts, pickups.split, pickups.merges), and the sentence saying why not.
+// Something running on the tile, or on a sub-story of it (the session's work is the master's too), holds it.
+function taskBoxState(key, jobs, drafts, split, merges) {
+  if (!key) return { disabled: false, why: "" };
+  const family = new Set([key]), index = tileIndex();
+  for (let todo = [key]; todo.length;) for (const k of kidsOf(todo.pop(), index)) if (!family.has(k.key)) { family.add(k.key); todo.push(k.key); }
+  const job = (jobs || []).find(j => family.has(j.key) && LIVE_JOB_STATES.includes(j.state)), draft = (drafts || []).find(d => family.has(d.key));
+  const reason = job ? (job.state === "waiting" ? `${job.key} is queued for a session` : `${job.key} has a session at work`) : draft ? `${draft.key} has a draft` : split?.key === key ? `${key} is being split` : merges?.[key]?.run?.state === "merging" ? `${key} is merging its sub-stories` : "";
+  const ends = job?.state === "waiting" ? "leaves the queue" : "ends";
+  return reason ? { disabled: true, why: `${reason}: tick this once it ${ends}.` } : { disabled: false, why: "" };
 }
 const baseOf = md => md.split("\n").slice(1).map(line => line.match(BASE_RE)).find(Boolean)?.[1] || "";
 // Which kandalf this is, for the page's corner: {text, title}. build: the server's facts
@@ -2345,6 +2413,7 @@ function storyParts(card, colName) {
     else if (REPOS_RE.test(line)) repos = reposIn(line);
     else if (BASE_RE.test(line)) base = line.match(BASE_RE)[1];
     else if (TESTS_RE.test(line)) tests = line.match(TESTS_RE)[1].toLowerCase();
+    else if (TASK_RE.test(line) || DUE_RE.test(line)) { /* the task tag and the due chip show them */ }
     else if (line.trim()) desc.push(line.trim());
   });
   return { subs, desc, session, model, repos, base, tests, status, ready };
@@ -2724,11 +2793,11 @@ function splitLabel(run, key) {
   return { working: "Splitting…", ready: "Review split…", need: "Split didn't finish…" }[run.state] || "Split…";
 }
 // Whether a card's story (its key and markdown) can be split, as the server would allow it
-// (split.refusal): keyed, not a sub-story, with no session line and no job pickup keeps for it
+// (split.refusal): keyed, not a task or a sub-story, with no session line and no job pickup keeps for it
 // in jobs (/api/pickup's: waiting, paused, or with a session).
 function splitOffered(key, md, jobs) {
-  if (!key || tileFacts(key, md).parent || md.split("\n").some(line => sessionLine(line))) return false;
-  return !(jobs || []).some(j => j.key === key && ["waiting", "paused", "started", "idle", "lost"].includes(j.state));
+  if (!key || tileFacts(key, md).parent || md.split("\n").some(line => sessionLine(line)) || taskOf(md)) return false;  // a sub-story of a task has a parent, so it is refused there
+  return !(jobs || []).some(j => j.key === key && LIVE_JOB_STATES.includes(j.state));
 }
 // The review of a ready run: per proposed sub-story a tick (on unless its index is in off), its
 // title and description to edit, and its sub-tasks as they will be written (a moved one marked),
@@ -3065,25 +3134,26 @@ function renderCard(c, sec) {
   // Inside its master, or under its ghost, a sub-story needs no chip; one naming a tile that isn't there keeps it.
   const master = renderIndex.get(key)?.parent, chip = master && !renderIndex.has(master) ? parentTag(master, renderIndex) : "";
   const el = document.createElement("div");
-  const notMerged = key && unmerged[key];
   const job = isPickupColumn(sec.name) ? pickupFor(key) : undefined;
+  const plain = cardPlain(key, renderIndex, key ? pickupFor(key) : undefined, cardMarkdown(c)), taskHere = key ? isTask(key, renderIndex) : taskOf(cardMarkdown(c));
+  const notMerged = !plain && key && unmerged[key];
   el.className = "card" + (c.check ? " done" : "") + (isStory ? " story" : "") + (notMerged ? " unmerged" : "");
   // Finished and waiting for you to review, merge and squash: outlined until it is in Done.
-  const forReview = ready !== null && !isDoneCol(sec.name);
+  const forReview = !plain && ready !== null && !isDoneCol(sec.name);
   el.className += cardLook(job, forReview);
   const readyHTML = forReview ? `<div class="ready-note"><span class="ready-label">✔ Ready for review</span>${ready ? inline(ready) : ""}</div>` : "";
   el.draggable = true; el.dataset.id = c.id;
   if (notMerged) el.title = `Done, but not merged into ${base || STORE_TRUNK} yet: ` + notMerged.join(", ");
   const check = c.check !== null ? `<span class="check${c.check ? " on" : ""}" data-act="toggle">${c.check ? "✓" : ""}</span>` : "";
-  const keyTag = (key ? `<span class="key" title="${fmtFiled(c)}">${key}</span>` : "") + masterTag(kids) + chip + pickupTag(key, sec, session) + draftTagHTML(key, sec) + modelTag(model) + reposTag(repos) + baseTag(base) + testsTag(tests) + linkTag(linkedTo(key, renderEdges)) + prioTag(prio) + estTag(est);
+  const keyTag = (key ? `<span class="key" title="${fmtFiled(c)}">${key}</span>` : "") + masterTag(kids) + chip + taskTag(taskHere) + draftTagHTML(key, sec) + (plain ? "" : pickupTag(key, sec, session) + modelTag(model) + reposTag(repos) + baseTag(base) + testsTag(tests)) + linkTag(linkedTo(key, renderEdges)) + prioTag(prio) + estTag(est) + dueTag(dueOf(cardMarkdown(c)), localToday(), isDoneCol(sec.name));
   if (!isStory) {
     // A bare title line with the description on the next line reads as one description.
-    const body = faceBody(trimBlank(c.body), sec.name).filter(line => !sessionLine(line) && !MODEL_RE.test(line) && !REPOS_RE.test(line) && !BASE_RE.test(line) && !TESTS_RE.test(line) && !statusLine(line) && readyLine(line) === null);
+    const body = faceBody(trimBlank(c.body), sec.name).filter(line => !sessionLine(line) && !MODEL_RE.test(line) && !REPOS_RE.test(line) && !BASE_RE.test(line) && !TESTS_RE.test(line) && !TASK_RE.test(line) && !DUE_RE.test(line) && !statusLine(line) && readyLine(line) === null);
     let about = desc;
     if (!about && body.length && /^ {2}\S/.test(body[0])) about = body.shift().trim();
     const blockRows = blockerRowsHTML(key, renderIndex);
     el.innerHTML = `<div class="title">${inline(title)}</div>${blockRows}${about ? `<div class="desc">${inline(about)}</div>` : ""}
-      ${readyHTML}${sessionHTML(session, key)}
+      ${readyHTML}${plain ? "" : sessionHTML(session, key)}
       <div class="meta">${check}${keyTag}${body.length ? `<span>+${body.length} line${body.length > 1 ? "s" : ""}</span>` : ""}</div>`;
     return el;
   }
@@ -3097,7 +3167,7 @@ function renderCard(c, sec) {
   const counts = [kids.length ? kidCount(kids) : "", subs.length ? `${done}/${subs.length} sub-tasks` : "", gates ? "tests and review to go" : forReview ? "ready for review" : ""].filter(Boolean).join(" · ");
   el.innerHTML = `<div class="kind">${kids.length ? "Master story" : "Story"}</div><div class="title">${inline(title)}</div>${blockerRowsHTML(key, renderIndex)}
     ${about ? `<div class="desc">${inline(about)}</div>` : ""}
-    ${readyHTML}${sessionHTML(session, key)}${mergeAllHTML(key, base)}
+    ${readyHTML}${plain ? "" : sessionHTML(session, key) + mergeAllHTML(key, base)}
     <div class="progress${gates ? " gates" : forReview ? " review" : ""}" data-count="${bar.n}/${bar.of}" title="${bar.n} of ${bar.of} ${bar.what} done${gates ? ", but not ready for review yet: its tests and review are still to finish" : forReview ? ", and ready for review" : ""}"><span style="width:${(100 * bar.n / bar.of).toFixed(0)}%"></span></div>
     <div class="meta">${check}${keyTag}<button class="expand" data-act="expand">${open ? "▾" : "▸"} ${counts}</button></div>
     ${open && folded.length ? `<div class="fold"></div>` : ""}
@@ -3650,12 +3720,14 @@ async function combineStories(keys) {
   note.textContent = `Asking ${AGENT_LABEL}…`;
   // One request per selection: opening the dialog again while it is out waits for the same one.
   const sig = keys.join();
-  if (titleAsk.sig !== sig) {
+  const anyTask = keys.some(k => isTask(k, index));  // the server refuses a task, so it isn't asked (and the stub isn't kept)
+  const asked = anyTask ? Promise.resolve({ title: null, why: "A task isn't sent to the agent: type the title." }) : null;
+  if (!anyTask && titleAsk.sig !== sig) {
     titleAsk = { sig, promise: fetch(`/api/combine/title?file=${encodeURIComponent(file)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keys }) })
       .then(r => r.json()).catch(() => null) };
     titleAsk.promise.then(() => { if (titleAsk.sig === sig) titleAsk = { sig: "", promise: null }; });
   }
-  titleAsk.promise.then(reply => {
+  (asked || titleAsk.promise).then(reply => {
       if (!askDlg.open || !field.isConnected) return;
       const got = suggestionFor(reply, touched, AGENT_LABEL);
       note.textContent = got.note;
@@ -4360,7 +4432,7 @@ const splitRun = () => pickups.split || null;
 // and not to be pressed while another story's run is going.
 function splitButton() {
   const b = $("#cardSplit"), key = editing?.card ? cardKey(editing.card) : null, run = splitRun();
-  const md = editing?.card ? [editing.card.text, ...editing.card.body].join("\n") : "";
+  const md = editing?.card ? $("#cardText").value : "";  // as it is in the dialog now: a ticked task box is not offered a split
   const offered = !!key && (run?.key === key || splitOffered(key, md, pickups.jobs));  // a run of its own stays reachable
   b.classList.toggle("hidden", !offered || isDocFile() || file === ARCHIVE_LOG || readonly);
   if (!offered) return;
@@ -4655,8 +4727,8 @@ function tileViewHTML(md) {
     } else if (!line.trim()) {
       flushPara();
     } else if (sessionLine(line)) {
-      flushPara(); closeList(); html += sessionHTML(sessionLine(line), key) + statusHTML();
-    } else if (MODEL_RE.test(line)) {
+      flushPara(); closeList(); html += (cardPlain(key, renderIndex, key ? pickupFor(key) : undefined, md) ? "" : sessionHTML(sessionLine(line), key)) + statusHTML();
+    } else if (MODEL_RE.test(line) || TASK_RE.test(line) || DUE_RE.test(line)) {
       // the Model dropdown shows it
     } else if (REPOS_RE.test(line)) {
       // the Repos boxes show it
@@ -4703,7 +4775,8 @@ function optionsInner(md) {
   const key = splitCard(md.split("\n")[0]).key, block = optionsOf(md), draft = draftOf(key), look = draftLook(draft);
   const known = draftsKnown(), running = !!draft && ["queued", "working"].includes(draft.state), off = pickups.draftsOff || (drafting ? "Asking for a draft…" : null);
   const can = a => look.actions.includes(a), attach = key && draft?.id ? attachCmd(key) : "";  // a queued draft has no session to attach to
-  const again = known && (can("again") || (!!block && !draft)), noteOpen = known && ((!block && !draft) || (again && againOpen.has(key)));
+  const taskHere = taskOf(md) || (!!key && isTask(key, tileIndex()));  // a task is never given to an agent: no draft controls
+  const again = known && !taskHere && (can("again") || (!!block && !draft)), noteOpen = known && ((!block && !draft) || (again && againOpen.has(key)));
   const note = `<input type="text" class="opt-note" data-note="${esc(key)}" value="${esc(draftNotes[key] || "")}" placeholder="What to look at (optional)" aria-label="What to look at (optional)">`;
   const start = (label, title) => `<button type="button" data-act="draft-start"${off ? " disabled" : ""} title="${esc(off || title)}">${label}</button>`;
   const againBtn = `<button type="button" data-act="draft-again"${off ? " disabled" : ""} title="${esc(off || `Have ${AGENT} draft the options again, with a note on what to look at`)}">Draft again</button>`;
@@ -4721,7 +4794,7 @@ function optionsInner(md) {
       + (!block && again && !noteOpen ? againBtn : "") + `</div>`;
   }
   if (block) html += `<ul class="opt-rows${running ? " dim" : ""}">${block.items.map(i => `<li class="opt-row${i.letter === block.recommends ? " rec" : ""}"><b class="opt-letter">${i.letter}</b><span class="opt-text"><span class="opt-title">${esc(i.title)}</span> ${esc(i.summary)}${i.letter === block.recommends ? ` <em class="opt-rec">recommended</em>` : ""}</span><button type="button" data-act="draft-use" data-letter="${i.letter}" title="Put this option in the Answer box">Use</button></li>`).join("")}</ul>`;
-  if (noteOpen) html += `<div class="opt-start">${note}${start(block || draft ? "Start" : "Draft options", `Have ${AGENT} research this decision and draft its options`)}</div>`;
+  if (noteOpen && !taskHere) html += `<div class="opt-start">${note}${start(block || draft ? "Start" : "Draft options", `Have ${AGENT} research this decision and draft its options`)}</div>`;
   return html;
 }
 // The options area of the open card; "" where the card has none (not a decision, or an older server).
@@ -4929,12 +5002,10 @@ function openCard(card, sec, kidOf) {
   fillCard(text);
   $("#cardDelete").classList.toggle("hidden", !card);
   $("#cardAddKid").classList.toggle("hidden", !card || !cardKey(card) || file === ARCHIVE_LOG);
-  splitButton();
-  $("#cardModelLabel").classList.toggle("hidden", file === ARCHIVE_LOG);
-  $("#cardBaseLabel").classList.toggle("hidden", file === ARCHIVE_LOG);
-  $("#cardTestsLabel").classList.toggle("hidden", file === ARCHIVE_LOG);
+  $("#cardDueLabel").classList.toggle("hidden", file === ARCHIVE_LOG);
+  $("#cardTaskLabel").classList.toggle("hidden", file === ARCHIVE_LOG);
   repoPicker.archived = file === ARCHIVE_LOG;
-  syncRepos();
+  syncTask();  // the code fields a task hides, and the archive log hides
   dlg.showModal();
   dlg.focus();  // not its first checkbox: a focus ring there read as a selection
   setCardMode(card ? "view" : "edit");
@@ -4956,10 +5027,10 @@ function syncModel() {
 }
 // One box per repo of the store, hidden when there is only the one. A tile with no Repos line
 // has the main repo ticked.
-const repoPicker = { archived: false };
+const repoPicker = { archived: false, plain: false };
 function syncRepos() {
   const own = reposOf($("#cardText").value).map(n => n.toLowerCase());
-  $("#cardRepos").classList.toggle("hidden", STORE_REPOS.length < 2 || repoPicker.archived);
+  $("#cardRepos").classList.toggle("hidden", STORE_REPOS.length < 2 || repoPicker.archived || repoPicker.plain);
   $("#cardReposBoxes").innerHTML = STORE_REPOS.map(r =>
     `<label><input type="checkbox" value="${esc(r.name)}"${(own.length ? own.includes(r.name.toLowerCase()) : r.main) ? " checked" : ""}> ${esc(r.name)}</label>`).join("");
 }
@@ -4976,10 +5047,26 @@ function syncTests() {
   const md = $("#cardText").value;
   $("#cardTests").checked = (testsOf(md) || inheritedTests(md) || (STORE_FULL_SUITE ? "full" : "")) === "full";
 }
+// The task box and Due field: the tile's Task and Due lines. The box is disabled, with the reason in its title,
+// while something runs on the tile; a task (or sub-story of one) with no live job hides the code fields and Split.
+function syncTask() {
+  const md = $("#cardText").value, key = editing?.card ? cardKey(editing.card) : null;
+  const state = taskBoxState(key, pickups.jobs, pickups.drafts, pickups.split, pickups.merges);
+  $("#cardTask").checked = taskOf(md);
+  $("#cardTask").disabled = state.disabled;
+  const master = key ? tileFacts(key, md).parent : null, through = !taskOf(md) && master && isTask(master, tileIndex());
+  $("#cardTaskLabel").title = state.disabled ? state.why : through ? `A task through its master, ${master}.` : "A task is never given to an agent and has no code parts (the Task line on the tile)";
+  if (document.activeElement !== $("#cardDue")) $("#cardDue").value = dueOf(md) || "";
+  const plain = dialogPlain(key, md, tileIndex(), (pickups.jobs || []).find(j => j.key === key));
+  for (const id of ["cardModelLabel", "cardBaseLabel", "cardTestsLabel"]) $("#" + id).classList.toggle("hidden", plain || file === ARCHIVE_LOG);
+  repoPicker.plain = plain;
+  syncRepos();
+  splitButton();
+}
 function syncPrio() {
   syncModel();
+  syncTask();
   syncTests();
-  syncRepos();
   syncBase();
   const { prio, est } = splitCard($("#cardText").value.split("\n")[0]);
   $("#cardPrio").value = prio;
@@ -4995,6 +5082,15 @@ $("#cardText").addEventListener("input", syncPrio);
 $("#cardPrio").addEventListener("change", e => setHead({ prio: e.target.value }));
 $("#cardModel").addEventListener("change", e => {
   $("#cardText").value = withModel($("#cardText").value, e.target.value);
+  if (dlg.dataset.mode === "view") setCardMode("view");
+});
+$("#cardTask").addEventListener("change", e => {
+  $("#cardText").value = withTask($("#cardText").value, e.target.checked);
+  syncTask();
+  if (dlg.dataset.mode === "view") setCardMode("view");
+});
+$("#cardDue").addEventListener("change", e => {
+  $("#cardText").value = withDue($("#cardText").value, e.target.value);
   if (dlg.dataset.mode === "view") setCardMode("view");
 });
 $("#cardBase").addEventListener("input", e => {

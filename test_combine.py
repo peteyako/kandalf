@@ -92,6 +92,38 @@ class CombineText(unittest.TestCase):
         self.assertEqual(reader.repos(reader.combine(self.store, SURVIVOR, [OTHER], repos=["myapp", "api"])), ["myapp", "api"])
         self.assertIsNone(reader.repos(self.combined()))  # none asked: no line is written
 
+    def test_the_survivor_keeps_its_due_date(self):
+        mine = SURVIVOR.replace("  Model: sonnet", "  Due: 2026-12-20\n  Model: sonnet")
+        early = OTHER.replace("  Domain: Admin", "  Domain: Admin\n  Due: 2026-12-10")
+        late = THIRD.replace("  Repos: web", "  Repos: web\n  Due: 2026-12-15")
+        text = self.combined(mine, [early, late])
+        self.assertEqual(reader.due(text), "2026-12-20")
+        self.assertEqual(text.count("Due:"), 1)
+
+    def test_the_survivor_without_a_due_date_takes_the_earliest(self):
+        early = OTHER.replace("  Domain: Admin", "  Domain: Admin\n  Due: 2026-12-10")
+        late = THIRD.replace("  Repos: web", "  Repos: web\n  Due: 2026-12-15")
+        for others in ([early, late], [late, early]):
+            text = self.combined(SURVIVOR, others)
+            self.assertEqual(reader.due(text), "2026-12-10")
+            self.assertEqual(text.count("Due:"), 1)
+            self.assertEqual(text.count("  Due: 2026-12-10\n"), 1)
+        self.assertIsNone(reader.due(self.combined()))
+
+    def test_a_task_line_of_another_story_is_not_carried_over_and_the_survivors_own_stays(self):
+        task = "- [ ] PLN-73 **Other.** Other text.\n  More words.\n  Task"
+        text = reader.combine(self.store, "- [ ] PLN-72 **Main.** Survivor text.", [task])
+        self.assertFalse(reader.is_task(text))
+        mine = reader.combine(self.store, "- [ ] PLN-72 **Main.** Survivor text.\n  Task", [task])
+        self.assertTrue(reader.is_task(mine))
+        self.assertEqual(mine.count("Task"), 1)
+
+    def test_a_due_line_that_is_not_a_date_stays_in_the_others_paragraph(self):
+        other = "- [ ] PLN-73 **Other.** Words.\n  Due: 2026-02-30"
+        text = reader.combine(self.store, "- [ ] PLN-72 **Main.**", [other])
+        self.assertIn("Due: 2026-02-30", text)
+        self.assertIsNone(reader.due(text))
+
     def test_domain_is_the_survivors_else_the_first_others_and_never_a_sub_storys(self):
         self.assertEqual(reader.domain(self.combined()), "Billing")
         self.assertEqual(reader.domain(self.combined("- [ ] PLN-72 **Main.**", [OTHER, THIRD])), "Admin")

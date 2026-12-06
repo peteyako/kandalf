@@ -7,7 +7,7 @@ wording (`parse`, `splitCard`, `tileFacts` there), so each rule that is written 
 holds both readers to the same cases (test_tiles.TileCases, test_page.js).
 
     parse(store, text)      every tile of a board file, as Tile
-    model(md), base(md), tests(md), repos(md), sessions(md), ready(md), decision(md), options(md), opted_out(md)
+    model(md), base(md), is_task(md), due(md), tests(md), repos(md), sessions(md), ready(md), decision(md), options(md), opted_out(md)
                             what one attribute line of a tile says
     is_pickup_column, is_decision_column
                             whether a column's name says it is the pickup column or a decision column
@@ -23,6 +23,7 @@ holds both readers to the same cases (test_tiles.TileCases, test_page.js).
                             decisions made for it
 """
 
+import datetime
 import hashlib
 import re
 from dataclasses import dataclass, field
@@ -50,6 +51,8 @@ REPOS_RE = re.compile(r"^[ \t]+repos?:[ \t]*(\S.*?)\.?[ \t]*$", re.I | re.M)  # 
 MODEL_RE = re.compile(r"^[ \t]+model:[ \t]*`?([A-Za-z0-9][A-Za-z0-9._\[\]-]*)`?\.?[ \t]*$", re.I | re.M)  # same in board.html (MODEL_RE there)
 # A tile picks the branch its story is cut from and merged into with a line of its own, "Base: feature-x".
 BASE_RE = re.compile(r"^[ \t]+base:[ \t]*`?([A-Za-z0-9_][A-Za-z0-9._/-]*?)`?\.?[ \t]*$", re.I | re.M)  # same in board.html (BASE_RE there)
+TASK_RE = re.compile(r"^[ \t]+task\.?[ \t]*$", re.I | re.M)  # same in board.html (TASK_RE there)
+DUE_RE = re.compile(r"^[ \t]+due:[ \t]*`?(\d{4}-\d\d-\d\d)`?\.?[ \t]*$", re.I | re.M)  # same in board.html (DUE_RE there)
 # A tile says how much of the suite its merge runs with a line of its own, "Tests: full" or "Tests: affected".
 TESTS_RE = re.compile(r"^[ \t]+tests:[ \t]*`?(full|affected)`?\.?[ \t]*$", re.I | re.M)  # same in board.html (TESTS_RE there)
 # "Domain: Admin": the part of the product a story is in, which the story map groups by.
@@ -274,6 +277,24 @@ def base(md: str):
     """The branch the first "Base: x" line in md names, or None if there is no such line."""
     found = BASE_RE.search(md or "")
     return found.group(1) if found else None
+
+
+def is_task(md: str) -> bool:
+    """Whether the tile's own text has a "Task" line: a tile that is never given to an agent."""
+    return bool(TASK_RE.search(md or ""))
+
+
+def due(md: str):
+    """The date the first "Due: 2026-12-15" line in md names, as written, or None if there is no
+    such line or its date is not a real one (2026-02-30) or has a year before 1000."""
+    found = DUE_RE.search(md or "")
+    if not found:
+        return None
+    try:
+        when = datetime.date.fromisoformat(found.group(1))
+    except ValueError:
+        return None
+    return found.group(1) if when.year >= 1000 else None  # same in board.html (dueOf there)
 
 
 def tests(md: str):
@@ -712,7 +733,8 @@ def combine(store, survivor_md: str, others_md, repos=None, has_master=False, ti
     Blocked by and Moves with name the keys all of them did, never one of the stories combined. repos,
     when given, is the list the survivor's Repos line is to say (the caller works out what every story
     combined works in); a survivor with a master takes its Domain from it, so only one without gets the
-    survivor's own, else the first other's that has one. What
+    survivor's own, else the first other's that has one. Its Due stays, else it takes the earliest
+    of the others' (their own Due lines, and their Task lines, are not carried over). What
     belongs to a story's own work (session, status, ready for review, options, decision, handoff and
     "No pickup" lines, Part of) is left behind with the story. Not read in board.html: the page
     sends the server the stories to combine. title, when given, is the survivor's new title (already
@@ -730,7 +752,7 @@ def combine(store, survivor_md: str, others_md, repos=None, has_master=False, ti
             if which != "part":
                 extra[which] += _refs(store, lines, which)
             lines = _edit_refs(store, lines, which, lambda _: [])
-        cleaned.append((key, lines))
+        cleaned.append((key, [x for x in lines if not (DUE_RE.match(x) and due(x)) and not TASK_RE.match(x)]))
 
     lines = survivor_md.split("\n")
     for which in ("blocked", "link"):
@@ -749,6 +771,10 @@ def combine(store, survivor_md: str, others_md, repos=None, has_master=False, ti
         first = next((d for d in (domain("\n".join(x)) for _, x in cleaned) if d), None)
         if first:
             added.append(f"  Domain: {first}")
+    if due(survivor_md) is None:
+        earliest = min(filter(None, (due(md) for md in others_md)), default=None)
+        if earliest:
+            added.append(f"  Due: {earliest}")
     if repos:
         at = next((i for i, x in enumerate(lines) if REPOS_RE.match(x)), None)
         if at is None:
@@ -1008,16 +1034,16 @@ class Snapshot:
 
     def index(self) -> dict:
         """{"KEY-NN": {"title", "file", "column", "done", "parent", "mentions", "blockers",
-        "decision", "tests", "domain", "rev"}} for every keyed tile. done: in a Done column, or in the
-        archive log. parent: the master it says it is part of, or None. mentions: the other keys
+        "decision", "tests", "domain", "task", "rev"}} for every keyed tile. done: in a Done column,
+        or in the archive log. parent: the master it says it is part of, or None. mentions: the other keys
         its text names, sorted. blockers: the keys its own text says block it. decision: its
         last decision line, as {"date", "text"}, or None. tests: its own "Tests:" value.
-        domain: its own "Domain:" value. rev: a short hash of the tile's text, which a request that
-        acts on the tile sends back to say what it read."""
+        domain: its own "Domain:" value. task: its own text has a "Task" line. rev: a short hash of
+        the tile's text, which a request that acts on the tile sends back to say what it read."""
         return {k: {"title": t.title, "file": name, "column": t.column, "done": t.done,
                     "parent": self._parent[k], "mentions": t.mentions, "blockers": t.blockers,
                     "decision": decision(t.text), "tests": tests(t.text), "domain": domain(t.text),
-                    "rev": hashlib.sha1(t.text.encode("utf-8")).hexdigest()[:12]}
+                    "task": is_task(t.text), "rev": hashlib.sha1(t.text.encode("utf-8")).hexdigest()[:12]}
                 for k, (name, t) in self._at.items()}
 
     def texts(self) -> dict:
@@ -1031,6 +1057,11 @@ class Snapshot:
     def lineage(self, key: str) -> list:
         """The tiles a tile is part of, nearest master first, as far as they have tiles."""
         return [self._at[k][1] for k in climb(self._parent.get, key) if k in self._at]
+
+    def is_task(self, key: str) -> bool:
+        """Whether the tile, or any master up its lineage, has a "Task" line; a key with no
+        tile is not a task. Same in board.html (`isTask` there)."""
+        return any(is_task(t.text) for t in [self.tile(key), *self.lineage(key)] if t)
 
     def nearest(self, key: str, reader):
         """The first value reader(markdown) gives that is not None, going from the key's own

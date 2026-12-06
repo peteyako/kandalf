@@ -395,7 +395,7 @@ class SnapshotTests(unittest.TestCase):
         index = self.snap.index()
         self.assertEqual({k: v for k, v in index["PLN-83"].items() if k != "rev"}, {"title": "Master", "file": "build.md", "column": "In flight", "done": False,
                                            "parent": None, "mentions": [], "blockers": [], "decision": None,
-                                           "tests": "full", "domain": None})
+                                           "tests": "full", "domain": None, "task": False})
         self.assertEqual((index["PLN-41"]["file"], index["PLN-41"]["done"], index["PLN-41"]["tests"]),
                          (tiles.ARCHIVE_LOG, True, "affected"))
         self.assertIsNone(index["PLN-80"]["tests"])  # its own line only: the master's is for nearest()
@@ -412,6 +412,18 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual([t.key for t in self.snap.lineage("PLN-80")], ["PLN-41", "PLN-40"])
         self.assertEqual(self.snap.lineage("PLN-83"), [])
         self.assertEqual(self.snap.lineage("PLN-99"), [])
+
+    def test_the_index_says_which_tiles_have_a_task_line_of_their_own(self):
+        snap = tiles.Snapshot(self.store, {"build.md": "## A\n\n- [ ] PLN-01 **Renew.**\n  Task\n- [ ] PLN-02 **Step.** Part of PLN-01.\n"})
+        self.assertTrue(snap.index()["PLN-01"]["task"])
+        self.assertFalse(snap.index()["PLN-02"]["task"])
+
+    def test_a_sub_story_of_a_task_is_a_task(self):
+        snap = tiles.Snapshot(self.store, {"build.md": "## A\n\n- [ ] PLN-01 **Renew.**\n  Task\n- [ ] PLN-02 **Step.** Part of PLN-01.\n- [ ] PLN-03 **Other.**\n"})
+        self.assertTrue(snap.is_task("PLN-01"))
+        self.assertTrue(snap.is_task("PLN-02"))
+        self.assertFalse(snap.is_task("PLN-03"))
+        self.assertFalse(snap.is_task("PLN-99"))
 
     def test_the_nearest_line_of_a_kind_is_found_up_the_family_even_in_the_archive(self):
         self.assertEqual(self.snap.nearest("PLN-80", tiles.tests), "affected")  # the archived master's, not PLN-40's
@@ -534,7 +546,7 @@ class OldNames(unittest.TestCase):
 
 
 CASES = json.loads((HERE / "tile_cases.json").read_text(encoding="utf-8"))  # test_page.js runs the same file
-READERS = {"model": tiles.model, "base": tiles.base, "tests": tiles.tests, "domain": tiles.domain, "repos": tiles.repos,
+READERS = {"model": tiles.model, "base": tiles.base, "task": tiles.is_task, "due": tiles.due, "tests": tiles.tests, "domain": tiles.domain, "repos": tiles.repos,
            "sessions": tiles.sessions, "ready": tiles.ready, "decision": tiles.decision}
 
 
