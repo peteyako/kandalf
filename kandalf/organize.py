@@ -87,13 +87,13 @@ def _doc(store, md: str):
 
 def stories(store, snap, refile: bool) -> list:
     """The stories a run sorts: the keyed tiles on the Build and Plan boards (never the archive)
-    with no master (a sub-story follows its master's domain), and without refile only those
+    with no master (a sub-story follows its master's domain) that are not tasks, and without refile only those
     with no Domain line of their own. [{"key", "title", "domain": its own Domain line or None,
     "description", "doc"}], the Build board's first."""
     out = []
     for name in (snap.build, snap.plan):
         for t in snap.tiles(name):
-            if not t.key or snap.lineage(t.key) or snap.tile(t.key) is not t:
+            if not t.key or snap.lineage(t.key) or snap.tile(t.key) is not t or snap.is_task(t.key):
                 continue
             own = tiles.domain(t.text)
             if own and not refile:

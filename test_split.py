@@ -239,6 +239,11 @@ class Refusals(Store):
         self.refused("PLN-71", "PLN-71", "part of PLN-70", "sub-story")
         self.refused("PLN-74", "PLN-74", "session")
 
+    def test_a_task_cannot_be_split(self):
+        board = self.plans / "build.md"
+        board.write_text(board.read_text(encoding="utf-8").replace("  Domain: Payments\n", "  Domain: Payments\n  Task\n"), encoding="utf-8")
+        self.assertEqual(split.refusal(self.store, self.snap(), "PLN-72"), "PLN-72 is a task; a task isn't given to an agent.")
+
     def test_a_story_with_a_job_in_the_pickup_queue_is_refused(self):
         with mock.patch.object(jobs.Ledger, "live", return_value=[{"key": "PLN-72"}]):
             self.refused("PLN-72", "PLN-72", "session")

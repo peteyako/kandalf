@@ -68,6 +68,7 @@ from . import agent, pickup  # noqa: E402  a tile that lands in In flight goes t
 from . import drafts  # noqa: E402  a decision's options, drafted by a session
 from . import organize  # noqa: E402  the map's stories sorted into domains by a session
 from . import split  # noqa: E402  a story split into sub-stories proposed by a session
+from . import remind  # noqa: E402  a desktop reminder for a tile that is due
 from . import jobs as ledger  # noqa: E402  board-pickup.json, the record of each pickup job
 from . import renaming  # noqa: E402  the move from plans.md and backlog.md to build.md and plan.md
 from . import store as stores  # noqa: E402  which store, and its settings
@@ -522,7 +523,7 @@ def combine_question(store, tiles_md) -> str:
 def combine_suggestion(store, keys) -> tuple:
     """/api/combine/title: ask the store's agent for a title for the stories in keys, in a fresh
     empty folder that is deleted after. Returns (200, {title}), or (200, {title: None, why}) when the
-    agent gives none, (400, {error}) for keys that are not two or more, (409, {error}) for one that
+    agent gives none or a story is a task, (400, {error}) for keys that are not two or more, (409, {error}) for one that
     isn't on the boards. Runs on the request's own thread (the server is threaded)."""
     if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys) or len(set(keys)) < 2:
         return 400, {"error": "Say which stories to combine."}
@@ -531,6 +532,9 @@ def combine_suggestion(store, keys) -> tuple:
     for key in keys:
         if snap.tile(key) is None:
             return 409, {"error": f"{key} isn't on the boards any more."}
+    task = next((k for k in keys if snap.is_task(k)), None)
+    if task:
+        return 200, {"title": None, "why": f"{task} is a task, which isn't given to an agent."}
     question = combine_question(store, [snap.tile(k).text for k in keys])
     with tempfile.TemporaryDirectory(prefix="kandalf-ask-") as empty:
         try:
@@ -745,6 +749,8 @@ def draft_request(store, board: Path, data: dict) -> tuple:
         tile = next((t for t in reader.parse(store, board.read_text(encoding="utf-8"), file=board.name) if t.key == key), None)
     if tile is None or tile.done or not reader.is_decision_column(tile.column):
         return 404, {"error": f"{key} is not a decision on this board"}
+    if reader.Snapshot.read(store).is_task(key):
+        return 409, {"error": f"{key} is a task; a task isn't given to an agent."}
     why = drafts.why_not(store)
     if why:
         return 409, {"error": why}
@@ -1017,11 +1023,23 @@ def watch_move_turn(store, ctx: dict):
         ctx["m_error"], ctx["m_next"] = str(e), time.time() + PICKUP_RECHECK
 
 
+def watch_reminders_turn(store, ctx: dict):
+    """The reminders' turn: due tiles are announced whether pickup is on or off. A failure is
+    said once until it changes (ctx's r_error)."""
+    try:
+        remind.turn(store, ctx, datetime.datetime.now())
+        ctx["r_error"] = None
+    except Exception as e:
+        if str(e) != ctx.get("r_error"):
+            pickup.log(f"the reminders' turn failed: {e}")
+        ctx["r_error"] = str(e)
+
+
 def watch_pickups(store, every: float = 2.0):
     """Forever, from the server's start: move the store to Plan and Build if it is due and free
     to, say what is in flight, adopt what has no session when pickup can run, look at the drafts
     and the organize and split runs once, then a watch_move_turn, a watch_drafts_turn, a
-    watch_organize_turn, a watch_split_turn and a watch_turn every few seconds, so pickup
+    watch_organize_turn, a watch_split_turn, a watch_reminders_turn and a watch_turn every few seconds, so pickup
     follows board.json."""
     moving = {"m_before": old_board_mtimes(store)}  # at the start nothing of the server's is being written
     watch_move_turn(store, moving)
@@ -1063,6 +1081,7 @@ def watch_pickups(store, every: float = 2.0):
             watch_split_turn(store, ctx)
         except Exception as e:  # nor a bad split turn
             pickup.log(f"the split turn failed: {e}")
+        watch_reminders_turn(store, ctx)  # catches its own failures, and runs with pickup off
         try:
             watch_turn(store, ctx)
         except Exception as e:  # nor a bad turn
@@ -1658,6 +1677,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not pickup.restart(self.store, data.get("key", ""), sessions=SESSIONS, nudge=True):
                     return self.send_json(409, {"error": "that tile's session couldn't be stopped to continue it, or the board didn't start one", **pickup_reply(self.store)})
                 return self.send_json(200, pickup_reply(self.store))
+            if data.get("restart") and reader.Snapshot.read(self.store).is_task(data.get("key", "")):
+                return self.send_json(409, {"error": f"{data.get('key')} is a task; a task isn't given to an agent."})
             act = pickup.restart if data.get("restart") else pickup.start_now
             if not act(self.store, data.get("key", ""), sessions=SESSIONS):
                 return self.send_json(409, {"error": "that tile has no session to start", **pickup_reply(self.store)})

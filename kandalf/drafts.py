@@ -541,7 +541,8 @@ def look(store, snap, *, sessions, write) -> list:
     a redraft left its doc as it was; waiting: need, with why, and its doc's mtime then noted as
     read; gone from the list: lost; a list that can't be read: nothing changes); a ready, empty
     or need draft whose doc changed since is read again while its session isn't busy; and when
-    no draft is at work, the oldest queued one whose key has none ending is started.
+    no draft is at work, the oldest queued one whose key has none ending is started (one whose
+    tile has become a task is ended instead).
     snap: the boards (tiles.Snapshot). write(key, block, subject) puts a block on a tile and
     commits it. The ledger's lock is never held across git, the agent or write. The lines to
     log, as plain sentences."""
@@ -615,6 +616,10 @@ def look(store, snap, *, sessions, write) -> list:
         return said
     ending = {d["key"] for d in held if d["state"] == "ending"}
     queued = next((d for d in held if d["state"] == "queued" and d["key"] not in ending and deciding(d["key"])), None)
-    if queued:
+    if queued and snap.is_task(queued["key"]):  # it became a task after it was asked for: it gets no session
+        key = queued["key"]
+        end(store, key, sessions=sessions)
+        said.append(f"{key} is a task: its queued draft is not started")
+    elif queued:
         said += _begin(store, snap, at, queued, sessions=sessions)
     return said

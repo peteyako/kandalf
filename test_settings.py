@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kandalf import agent, drafts, jobs, pickup, serve, settings
+from kandalf import agent, drafts, jobs, pickup, remind, serve, settings
 from kandalf.store import Store
 
 REAL_TICK = pickup.tick  # the Watch tests fake it; one look needs the real one
@@ -365,6 +365,29 @@ class Watch(unittest.TestCase):
     def turns(self, store, n=2):  # the first look waits for build.md to settle
         for _ in range(n):
             serve.watch_turn(store, self.ctx)
+
+    def test_the_watch_reminds_with_pickup_off(self):
+        st = self.store({"pickup": False})
+        with mock.patch.object(remind, "turn", return_value=[]) as turn, \
+                mock.patch.object(serve.time, "sleep", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                serve.watch_pickups(st, every=0)
+        turn.assert_called_once()
+
+    def test_a_reminders_turn_that_keeps_failing_says_so_once(self):
+        st = self.store({"pickup": False})
+        said = []
+        with mock.patch.object(remind, "turn", side_effect=RuntimeError("boom")), \
+                mock.patch.object(pickup, "log", said.append):
+            for _ in range(3):
+                serve.watch_reminders_turn(st, self.ctx)
+        self.assertEqual(len(said), 1)
+        with mock.patch.object(remind, "turn", return_value=[]), mock.patch.object(pickup, "log", said.append):
+            serve.watch_reminders_turn(st, self.ctx)
+        with mock.patch.object(remind, "turn", side_effect=RuntimeError("boom")), \
+                mock.patch.object(pickup, "log", said.append):
+            serve.watch_reminders_turn(st, self.ctx)
+        self.assertEqual(len(said), 2)
 
     def test_pickup_turned_on_picks_up_tiles_already_in_flight(self):
         st = self.store({"pickup": False})

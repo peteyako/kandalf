@@ -26,7 +26,7 @@ change model any other way.
 
 One session at a time: while one is at work, the next tile waits its turn, and the board
 page asks whether to start it in parallel anyway (start_now). A master and the sub-stories
-that arrive with it are one job. A tile that says "No pickup" is left alone, as are the
+that arrive with it are one job. A tile that says "No pickup" or "Task" is left alone, as are the
 tiles already in flight the first time the board looks.
 
 A session is at work while `claude agents` shows it busy. Once it finishes its turn or is
@@ -123,6 +123,13 @@ def family_text(by_key: dict, key: str) -> str:
     return "\n".join(t["text"] for t in [by_key[key], *lineage(by_key, key)])
 
 
+def is_task(by_key: dict, key: str) -> bool:
+    """Whether a tile is a task: its own line, or one on a master above it, in flight or not (a
+    master outside In flight is in the "context" of the nearest tile above it that is in flight,
+    so the context of every tile up the lineage is read)."""
+    return reader.is_task("\n".join([family_text(by_key, key), *(t.get("context", "") for t in [by_key[key], *lineage(by_key, key)])]))
+
+
 def joined(keys: list) -> str:
     """Keys read out as a list: "a", "a and b", "a, b and c"."""
     return keys[0] if len(keys) == 1 else f"{', '.join(keys[:-1])} and {keys[-1]}"
@@ -140,7 +147,7 @@ def entered(prev, tiles, sessions: int = 2) -> list:
     jobs = []
     for key in (t["key"] for t in tiles if t["key"] in new):
         above, text = lineage(by_key, key), family_text(by_key, key)
-        if key in masters or reader.opted_out(text) or by_key[key].get("blocked"):
+        if key in masters or reader.opted_out(text) or is_task(by_key, key) or by_key[key].get("blocked"):
             continue
         job = {"key": key, "title": by_key[key]["title"], "with": [], "text": text}
         base = reader.base(text)
@@ -779,10 +786,13 @@ def tick(store, tiles, *, sessions: Sessions = SESSIONS, snap=None) -> dict:
         by_key = {t["key"]: t for t in tiles}
         # A tile that says No pickup isn't counted as seen, so it is picked up once the words go.
         live = {j["key"] for j in jobs if j["state"] in KEPT}
-        held = [k for k in by_key if k not in live and reader.opted_out(family_text(by_key, k))]
+        # A task is left alone the same way, and for good: no session is ever started for it.
+        tasks = {k for k in by_key if is_task(by_key, k)}
+        held = [k for k in by_key if k not in live and (reader.opted_out(family_text(by_key, k)) or k in tasks)]
         for k in held:
             if k not in state.get("held", []):
-                log(f"{k} is in flight but says No pickup: left alone until those words go")
+                log(f"{k} is in flight but is a task: left alone" if k in tasks
+                    else f"{k} is in flight but says No pickup: left alone until those words go")
         state["held"] = held
         # A tile blocked by tiles not yet done is left alone the same way, until they are.
         # A paused job's tile that comes back blocked waits too, to be taken over once it is not.
@@ -821,6 +831,9 @@ def tick(store, tiles, *, sessions: Sessions = SESSIONS, snap=None) -> dict:
         # flight (a take-over goes back to paused, and is queued again once unblocked); the
         # blocked line above has said why.
         for j in [j for j in jobs if j["state"] == "waiting" and j["key"] in blocked]:
+            ledger.unqueue(state, j)
+        # So does one whose tile became a task (a session at work carries on).
+        for j in [j for j in jobs if j["state"] == "waiting" and j["key"] in tasks]:
             ledger.unqueue(state, j)
         state["inflight"] = keys
         waiting = [j for j in jobs if j["state"] == "waiting"]
@@ -1543,8 +1556,10 @@ def adopt(store, tiles) -> list:
     with ledger.Ledger(store).change() as state:
         had = {j["key"] for j in state["jobs"]}
         masters = {t["parent"] for t in tiles if t.get("parent")}
+        by_key = {t["key"]: t for t in tiles}
         fresh = [t["key"] for t in tiles if t["key"] not in had and t["key"] not in masters
-                 and reader.session(t["text"]) is None and not reader.opted_out(t["text"]) and not t.get("blocked")]
+                 and reader.session(t["text"]) is None and not reader.opted_out(t["text"]) and not t.get("blocked")
+                 and not is_task(by_key, t["key"])]
         seen = state["inflight"] if state["inflight"] is not None else [t["key"] for t in tiles]
         state["inflight"] = [k for k in seen if k not in fresh]
         return fresh
@@ -1556,6 +1571,7 @@ def startup_report(store, tiles, *, sessions: Sessions = SESSIONS) -> list:
     going. tiles: the In flight tiles now (tiles.Snapshot.in_flight)."""
     there = sessions.sessions()
     jobs = {j["key"]: j for j in ledger.Ledger(store).read()["jobs"]}  # the latest job for each key
+    by_key = {t["key"]: t for t in tiles}
 
     def doing(sid):
         if there is None:
@@ -1580,7 +1596,8 @@ def startup_report(store, tiles, *, sessions: Sessions = SESSIONS) -> list:
         elif sid:
             what = doing(sid)
         else:
-            what = ("no session: its tile says No pickup" if reader.opted_out(t["text"])
+            what = ("no session: it is a task" if is_task(by_key, t["key"])
+                    else "no session: its tile says No pickup" if reader.opted_out(t["text"])
                     else f"no session: blocked by {joined(t['blocked'])}" if t.get("blocked") else "no session")
         if reader.ready(t["text"]) is not None:
             what += ", ready for review"

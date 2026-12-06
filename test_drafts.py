@@ -840,6 +840,21 @@ class Look(Repos):
         self.assertIn("PLN-30: draft ended, its tile is done", said)
         self.assertEqual(drafts.live(self.store), [])
 
+    def test_a_queued_draft_whose_tile_became_a_task_is_ended_and_never_started(self):
+        self.ask()
+        self.board = self.board.replace("  Decide it.\n", "  Decide it.\n  Task\n", 1)
+        said = self.look()
+        self.assertEqual(self.launched, [])
+        self.assertIn("PLN-30 is a task: its queued draft is not started", said)
+        self.assertEqual(drafts.live(self.store), [])
+
+    def test_a_draft_already_working_carries_on_when_its_tile_becomes_a_task(self):
+        self.ask()
+        self.look()
+        self.board = self.board.replace("  Decide it.\n", "  Decide it.\n  Task\n", 1)
+        self.look()
+        self.assertEqual(drafts.of(self.store, "PLN-30")["state"], "working")
+
     def test_a_draft_left_ending_is_ended_on_the_next_look(self):
         self.ask()
         self.look()
@@ -1103,6 +1118,13 @@ class Server(Repos):
         self.assertEqual(drafts.live(self.store), [])
         self.assertFalse(serve.DRAFTS_ASKED.is_set())
 
+    def test_a_task_in_a_decision_column_is_not_drafted(self):
+        (self.plans / "build.md").write_text(PLANS_BOARD.replace("  Decide it.\n", "  Decide it.\n  Task\n"), encoding="utf-8")
+        status, reply = self.ask({"key": "PLN-30"})
+        self.assertEqual((status, reply), (409, {"error": "PLN-30 is a task; a task isn't given to an agent."}))
+        self.assertEqual(drafts.live(self.store), [])
+        self.assertFalse(serve.DRAFTS_ASKED.is_set())
+
     def test_a_draft_is_refused_when_draft_options_cannot_run(self):
         with mock.patch.object(drafts, "why_not", lambda store: "Draft options is off: no app."):
             status, reply = self.ask({"key": "PLN-30"})
@@ -1249,6 +1271,12 @@ class Server(Repos):
     def discard(self):
         tile = tiles.Snapshot.read(self.store).tile("PLN-30").text
         return self.post("/api/pickup", {"key": "PLN-30", "discard": True, "tile": tile})
+
+    def test_a_restart_of_a_task_is_refused(self):
+        build = self.plans / "build.md"
+        build.write_text(build.read_text(encoding="utf-8").replace("PLN-30 **", "PLN-30 **", 1) + "\n## In flight\n\n- [ ] PLN-95 **Call.**\n  Task\n", encoding="utf-8")
+        status, reply = self.post("/api/pickup", {"key": "PLN-95", "restart": True})
+        self.assertEqual((status, reply["error"]), (409, "PLN-95 is a task; a task isn't given to an agent."))
 
     def test_merge_all_with_nothing_ready_is_refused(self):
         status, reply = self.post("/api/pickup", {"key": "PLN-70", "mergeAll": True, "steps": []})

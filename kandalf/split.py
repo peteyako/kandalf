@@ -35,7 +35,7 @@ class Refused(ValueError):
 # ---------- the story ----------
 def refusal(store, snap, key: str):
     """None when the story with this key can be split; else one sentence saying why not: it has
-    no tile, it is archived, it is a sub-story (its sub-stories would need a master of their own,
+    no tile, it is archived, it is a task, it is a sub-story (its sub-stories would need a master of their own,
     so split its master, or take its Part of line off first), or it has a session or a place in
     the pickup queue."""
     tile = snap.tile(key) if key else None
@@ -43,6 +43,8 @@ def refusal(store, snap, key: str):
         return f"{key or 'That story'} isn't on the boards any more." if key else "Say which story to split."
     if snap.index()[key]["file"] == tiles.ARCHIVE_LOG:
         return f"{key} is archived; an archived story can't be split."
+    if snap.is_task(key):
+        return f"{key} is a task; a task isn't given to an agent."
     up = snap.parent(key)
     if up:
         return f"{key} is part of {up}, and a sub-story can't be split: split {up}, or take {key}'s Part of line off first."

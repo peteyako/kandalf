@@ -448,6 +448,66 @@ class Queue(unittest.TestCase):
         self.tick(held.replace("No pickup. ", ""))
         self.assertEqual(self.fake.started, ["PLN-05"])
 
+    def test_a_task_in_flight_is_never_picked_up(self):
+        out = io.StringIO()
+        self.tick("## In flight\n\n## Done\n")
+        with contextlib.redirect_stdout(out):
+            for _ in range(2):
+                self.tick("## In flight\n\n- [ ] PLN-01 **Call the bank.**\n  Task\n\n## Done\n")
+        self.assertEqual((self.fake.started, self.jobs()), ([], []))
+        self.assertEqual(out.getvalue().count("PLN-01 is in flight but is a task: left alone"), 1)
+
+    def test_a_sub_story_of_a_task_is_never_picked_up(self):
+        self.tick("## In flight\n\n## Done\n")
+        self.tick("## In flight\n\n- [ ] PLN-01 **Master.**\n  Task\n- [ ] PLN-02 **Kid.**\n  Part of PLN-01.\n\n## Done\n")
+        self.assertEqual((self.fake.started, self.jobs()), ([], []))
+
+    def test_a_queued_story_that_becomes_a_task_gives_up_its_place(self):
+        self.tick("## In flight\n\n## Done\n")
+        self.tick("## In flight\n\n- [ ] PLN-01 **One.**\n\n## Done\n")
+        both = "## In flight\n\n- [ ] PLN-01 **One.**\n- [ ] PLN-02 **Two.**\n%s\n## Done\n"
+        self.tick(both % "")
+        self.assertEqual(self.jobs(), [("PLN-01", "started"), ("PLN-02", "waiting")])
+        self.tick(both.replace("**Two.**\n", "**Two.**\n  Task\n") % "")
+        self.assertEqual(self.jobs(), [("PLN-01", "started")])
+        self.assertEqual(self.fake.started, ["PLN-01"])
+
+    def test_a_sub_story_of_a_task_outside_in_flight_is_never_picked_up(self):
+        (self.store.dir / self.store.plan).write_text("## Ideas\n\n- [ ] PLN-01 **Master.**\n  Task\n", encoding="utf-8")
+        self.tick("## In flight\n\n## Done\n")
+        board = "## In flight\n\n- [ ] PLN-02 **Kid.**\n  Part of PLN-01.\n\n## Done\n"
+        self.tick(board)
+        self.assertEqual((self.fake.started, self.jobs()), ([], []))
+        tiles = in_flight(self.store, board)
+        self.assertEqual(pickup.entered([], tiles), [])
+        self.assertIn('  PLN-02 "Kid": no session: it is a task', pickup.startup_report(self.store, tiles, sessions=pickup.Sessions(sessions=lambda: {})))
+
+    def test_a_sub_story_two_levels_below_a_task_outside_in_flight_is_never_picked_up(self):
+        (self.store.dir / self.store.plan).write_text("## Ideas\n\n- [ ] PLN-01 **Master.**\n  Task\n", encoding="utf-8")
+        self.tick("## In flight\n\n## Done\n")
+        board = "## In flight\n\n- [ ] PLN-02 **Kid.**\n  Part of PLN-01.\n- [ ] PLN-03 **Grandkid.**\n  Part of PLN-02.\n\n## Done\n"
+        self.tick(board)
+        self.assertEqual((self.fake.started, self.jobs()), ([], []))
+        tiles = in_flight(self.store, board)
+        self.assertEqual(pickup.entered([], tiles), [])
+        self.assertEqual(pickup.adopt(self.store, tiles), [])
+        report = pickup.startup_report(self.store, tiles, sessions=pickup.Sessions(sessions=lambda: {}))
+        self.assertIn('  PLN-03 "Grandkid": no session: it is a task', report)
+
+    def test_a_task_in_flight_is_not_adopted_at_startup(self):
+        tiles = in_flight(self.store, "## In flight\n\n- [ ] PLN-01 **Call.**\n  Task\n\n- [ ] PLN-02 **Code.**\n")
+        self.assertEqual(pickup.adopt(self.store, tiles), ["PLN-02"])
+
+    def test_a_story_at_work_that_becomes_a_task_carries_on(self):
+        self.tick("## In flight\n\n## Done\n")
+        self.tick("## In flight\n\n- [ ] PLN-01 **One.**\n\n## Done\n")
+        self.tick("## In flight\n\n- [ ] PLN-01 **One.**\n  Task\n\n## Done\n")
+        self.assertEqual(self.jobs(), [("PLN-01", "started")])
+
+    def test_the_startup_list_says_a_task_has_no_session(self):
+        tiles = in_flight(self.store, "## In flight\n\n- [ ] PLN-01 **Call the bank.**\n  Task\n")
+        self.assertIn('  PLN-01 "Call the bank": no session: it is a task', pickup.startup_report(self.store, tiles, sessions=pickup.Sessions(sessions=lambda: {})))
+
     def test_a_tile_that_lands_in_flight_is_started_at_once(self):
         self.tick(PLANS)
         self.tick(PLANS.replace("## In flight\n", "## In flight\n\n- [ ] PLN-90 **Waiting.**").replace("## To do\n\n- [ ] PLN-90 **Waiting.**\n", "## To do\n"))

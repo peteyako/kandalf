@@ -121,6 +121,13 @@ class TheSuggestionRoute(unittest.TestCase):
         self.assertEqual((status, reply["title"]), (200, None))
         self.assertIn("No suggestion", reply["why"])
 
+    def test_no_title_is_asked_for_when_a_task_is_combined(self):
+        board = self.dir / "plan.md"
+        board.write_text(PLAN.replace("- [ ] PLN-73 **Other.**\n", "- [ ] PLN-73 **Other.**\n  Task\n"), encoding="utf-8")
+        with mock.patch.object(serve.agent, "ask", side_effect=AssertionError("the agent was asked")):
+            got = serve.combine_suggestion(self.store, ["PLN-72", "PLN-73"])
+        self.assertEqual(got, (200, {"title": None, "why": "PLN-73 is a task, which isn't given to an agent."}))
+
     def test_keys_that_are_not_stories_are_refused(self):
         with mock.patch.object(serve.agent, "ask") as ask:
             self.assertEqual(serve.combine_suggestion(self.store, "PLN-72")[0], 400)

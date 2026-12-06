@@ -137,6 +137,18 @@ class Stories(Store):
         self.assertEqual([s["key"] for s in got], ["PLN-70", "PLN-72", "PLN-73", "PLN-80", "PLN-81"])
         self.assertEqual(got[0]["domain"], "Theming")
 
+    def test_tasks_are_not_sorted_into_domains(self):
+        board = self.plans / "build.md"
+        board.write_text(BUILD.replace("  Domain: Theming\n", "  Domain: Theming\n  Task\n"), encoding="utf-8")
+        plan = self.plans / "plan.md"
+        plan.write_text(PLAN.replace("**Club invites.**", "**Club invites.**\n  Task"), encoding="utf-8")
+        for refile in (False, True):
+            keys = [s["key"] for s in organize.stories(self.store, self.snap(), refile)]
+            self.assertNotIn("PLN-70", keys)
+            self.assertNotIn("PLN-71", keys)
+            self.assertNotIn("PLN-81", keys)
+            self.assertIn("PLN-72", keys)
+
     def test_sub_stories_and_archived_stories_are_never_sorted(self):
         for refile in (False, True):
             keys = [s["key"] for s in organize.stories(self.store, self.snap(), refile)]
