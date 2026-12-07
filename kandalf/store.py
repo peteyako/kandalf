@@ -64,8 +64,10 @@ board.json:
                                      upstream, when it has one (gitlog.py; default true)
       "commitDelay": 300             seconds of quiet before the queue commits (default 300);
                                      BOARD_COMMIT_DELAY in the environment overrides it
-      "parkedRebase": 10             minutes between looks that rebase the parked stories' branches
+      "parkedRebase": 10,            minutes between looks that rebase the parked stories' branches
                                      onto their trunk (parked.py; default 10; 0: only by button)
+      "parkedPush": true             those looks push each parked branch to its remote, when its
+                                     repo has one (parked.push_cut; default true)
     }
 
 pickup.md, at the top of the store, optional: the working rules every Claude session is
@@ -252,6 +254,7 @@ class Store:
         self._commit_delay = 300 if cfg.get("commitDelay") is None else int(cfg["commitDelay"])
         rebase = cfg.get("parkedRebase")
         self.parked_rebase = 10 if rebase is None else max(0, int(rebase))  # minutes; 0: only by button
+        self.parked_push = bool(cfg.get("parkedPush", True))  # a parked story's branch is pushed to its remote
         self.tidy = bool(cfg.get("tidy", True))
         self.hooks = bool(cfg.get("hooks", True))  # false: kandalf init --no-hooks, and serve leaves them out
         self.push = bool(cfg.get("push", True))

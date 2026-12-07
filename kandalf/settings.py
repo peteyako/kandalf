@@ -58,6 +58,10 @@ EDITABLE = {
                      "label": "Rebase parked stories every (minutes, 0: only by button)",
                      "help": "How often the board looks at the parked stories and rebases the ones whose branch is "
                              "behind its trunk. A rebase that conflicts is left as it was."},
+    "parkedPush": {"kind": "bool", "section": "Git and commits", "label": "Push parked stories",
+                   "help": "Push each parked story's branch to its repo's remote when the board looks at it, so the "
+                           "work is kept off this machine too. A branch the board rebased replaces the remote's, "
+                           "unless someone else pushed to it since."},
 }
 
 # What each fact in the panel's About this store means; they are set in board.json.
@@ -83,13 +87,13 @@ def _effective(store) -> dict:
     return {"pickup": store.pickup, "agent": store.agent, "model": store.model, "permission": store.permission,
             "parallel": store.parallel, "sessions": store.sessions, "fullSuiteOnMerge": store.full_suite_on_merge,
             "trunk": store.trunk, "worktree": store.worktree_pattern, "tidy": store.tidy, "push": store.push, "commitDelay": store.commit_delay(),
-            "parkedRebase": store.parked_rebase}
+            "parkedRebase": store.parked_rebase, "parkedPush": store.parked_push}
 
 
 def _defaults(store) -> dict:
     return {"pickup": False, "agent": "claude", "model": agent.default_model(), "permission": "auto",
             "parallel": 1, "sessions": 2, "fullSuiteOnMerge": False, "trunk": stores.default_trunk(store.app),
-            "worktree": stores.WORKTREE, "tidy": True, "push": True, "commitDelay": 300, "parkedRebase": 10}
+            "worktree": stores.WORKTREE, "tidy": True, "push": True, "commitDelay": 300, "parkedRebase": 10, "parkedPush": True}
 
 
 def _read(store) -> dict:

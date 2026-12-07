@@ -328,6 +328,62 @@ def _commit(worktree, ref):
     return _out(worktree, "rev-parse", "--verify", "--quiet", f"refs/heads/{ref}")
 
 
+def _remote_for(worktree: Path, branch: str):
+    """The remote a parked branch is pushed to: the one its upstream names, else origin; None when
+    the repo has neither."""
+    has = (_out(worktree, "remote") or "").split()
+    named = _out(worktree, "config", "--get", f"branch.{branch}.remote")
+    return next((r for r in (named, "origin") if r and r != "." and r in has), None)
+
+
+def push_cut(worktree: Path, branch: str, tip: str, *, timeout: float = None) -> "dict | None":
+    """Push the commit tip as the branch to its remote, so a parked story's work is kept off this
+    machine too. Returns {"remote", "pushed": tip or None, "unpushed": why or None}; None for a
+    repo with no remote. Nothing runs when the remote is known to have tip already. A branch the
+    board rebased replaces the remote's, but only where the remote still has what this repo last
+    saw there (--force-with-lease on its remote-tracking ref, or on there being none): a branch
+    someone else pushed to since is left as it is. Never fetches."""
+    worktree = Path(worktree)
+    remote = _remote_for(worktree, branch)
+    if not remote or not tip:
+        return None
+    there = _out(worktree, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{branch}") or ""
+    if there == tip:
+        return {"remote": remote, "pushed": tip, "unpushed": None}
+    try:
+        got = _git(worktree, "push", f"--force-with-lease=refs/heads/{branch}:{there}", remote, f"{tip}:refs/heads/{branch}",
+                   timeout=pickup.PUSH_TIMEOUT if timeout is None else timeout)
+    except subprocess.TimeoutExpired:
+        return {"remote": remote, "pushed": None, "unpushed": f"{remote} did not answer"}
+    except OSError as exc:
+        return {"remote": remote, "pushed": None, "unpushed": str(exc) or type(exc).__name__}
+    if got.returncode == 0:
+        return {"remote": remote, "pushed": tip, "unpushed": None}
+    return {"remote": remote, "pushed": None, "unpushed": _last_line(got.stderr) or f"git push ended with {got.returncode}"}
+
+
+def _push(store, led, story, cut, entry, log):
+    """Push a cut's branch as the look left it, and remember the outcome on its entry: the branch
+    where it is now, rebased or not, of a story whose session is at rest. What was pushed is said
+    each time, why it could not be only when the reason changes."""
+    if not store.parked_push or story["busy"] or entry["result"] not in _REMEMBERED or not entry.get("tip"):
+        return
+    if entry.get("pushed") == entry["tip"]:
+        return
+    key, name = story["key"], cut["name"]
+    found = push_cut(cut["worktree"], cut["branch"], entry["tip"])
+    if found is None:
+        return
+    with led.change() as state:
+        mine = state["parked"].get(key, {}).get(name)
+        if mine is not None and mine.get("tip") == entry["tip"]:
+            mine.update(found)
+    if found["pushed"]:
+        log(f"{key} pushed to {found['remote']}")
+    elif found["unpushed"] != entry.get("unpushed"):
+        log(f"{key} not pushed to {found['remote']}: {found['unpushed']}")
+
+
 def _held(job) -> bool:
     """Whether a story's latest job keeps a rebase out of its worktrees: one marked to be tidied
     after its merge, or a live one (ledger.KEPT) that is no longer parked or whose session is at
@@ -349,6 +405,7 @@ def _cut(store, led, story, cut, remembered, force, log):
     trunk_tip, tip = _commit(worktree, cut["trunk"]), _commit(worktree, cut["branch"])
     if (not force and remembered and remembered["result"] in _REMEMBERED and trunk_tip and tip
             and (remembered["trunk"], remembered["tip"]) == (trunk_tip, tip)):
+        _push(store, led, story, cut, remembered, log)  # nothing moved, but a push that failed is tried again
         return
 
     began = []
@@ -372,6 +429,8 @@ def _cut(store, led, story, cut, remembered, force, log):
     now = time.time()
     before = remembered or {}
     entry = {**{k: v for k, v in found.items() if k != "stuck"}, "at": now, "rebased": now if found["result"] == "rebased" else before.get("rebased")}
+    if before.get("remote"):  # what the remote was last given, and why not, stand until the next push
+        entry.update({k: before.get(k) for k in ("remote", "pushed", "unpushed")})
     with led.change() as state:
         if not found.get("stuck"):
             state["rebasing"].pop(f"{key}/{name}", None)
@@ -388,12 +447,16 @@ def _cut(store, led, story, cut, remembered, force, log):
             log(f"{key} conflicts with {cut['trunk']}: {', '.join(found['files'])}")
         else:
             log(f"{key} not rebased: {found['why']}")
+    if not found.get("stuck"):
+        _push(store, led, story, cut, entry, log)
 
 
 def look(store, snap, *, force=(), log=pickup.log) -> dict:
     """Go over every parked story and rebase the branches behind their trunk. Returns the ledger's
     "parked" as saved: {KEY: {REPO: {"result", "why", "files", "behind", "trunk", "tip", "at",
-    "rebased"}}}. A cut whose trunk and branch are where the last look left them is not run again
+    "rebased"}}}, with "remote", "pushed" (the commit the remote was given) and "unpushed" (why it
+    could not be) for a repo that has a remote. Each branch is pushed there as the look leaves it
+    (push_cut), unless the store's parkedPush is off. A cut whose trunk and branch are where the last look left them is not run again
     (a skipped one always is). force: story keys to try whatever is remembered, or True for every one.
     Git runs outside the ledger's lock, one cut at a time, and what one cut does never stops the next.
     A module lock keeps one look (or recover) at a time, so none aborts a rebase another is running."""

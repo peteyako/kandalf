@@ -2307,6 +2307,13 @@ test("a parked line says nothing for a result it doesn't know, and no null for a
   assert.equal(page.parkedLine(null, entry({ result: "new-thing" }), "dev", PARKED_NOW), "");
   assert.equal(page.parkedLine(null, entry({ result: "failed", why: null }), "dev", PARKED_NOW), "not rebased");
 });
+test("a parked line says whether the branch is on its remote, and nothing of it for a repo with none", () => {
+  const line = over => page.parkedLine(null, entry({ result: "current", tip: "abc", ...over }), "dev", PARKED_NOW);
+  assert.equal(line({}), "on the tip of dev");
+  assert.equal(line({ remote: "origin", pushed: "abc" }), "on the tip of dev · pushed to origin");
+  assert.equal(line({ remote: "origin", pushed: "old" }), "on the tip of dev · not pushed to origin yet");
+  assert.equal(line({ remote: "origin", pushed: null, unpushed: "stale info" }), "on the tip of dev · not pushed to origin: stale info");
+});
 test("Park shows beside the session's buttons of any story in flight, at work or not, ready or not", () => {
   const flight = (job, { ready = true, enabled = true, column = "In flight" } = {}) => {
     page.open("build.md", `## ${column}\n\n- [ ] PLN-1 **One.**\n  Claude session \`s1\`: \`claude attach s1\`.\n${ready ? "  Ready for review: yes.\n" : ""}`);

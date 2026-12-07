@@ -1828,6 +1828,10 @@ function parkedLine(repo, s, trunk, now) {
   else if (s.result === "failed" || s.result === "skipped") text = (s.result === "skipped" && s.behind > 0 ? `${s.behind} behind ${trunk} · ` : "") + "not rebased" + (s.why ? `: ${s.why}` : "");
   else if (s.result === "current" || s.result === "rebased") text = `on the tip of ${trunk}` + (s.rebased ? `, rebased ${when(s.rebased)}` : "");
   else return "";  // a result this page doesn't know says nothing
+  // Where the branch is on its remote: given the commit it has now, or why not; nothing for a repo with no remote.
+  if (s.remote && s.pushed && s.pushed === s.tip) text += ` · pushed to ${s.remote}`;
+  else if (s.remote && s.unpushed) text += ` · not pushed to ${s.remote}: ${s.unpushed}`;
+  else if (s.remote) text += ` · not pushed to ${s.remote} yet`;
   return (repo ? repo + ": " : "") + text;
 }
 // Whether dropping a tile on a column asks to merge it first (board: the file the tile is on; enabled: pickup is on):

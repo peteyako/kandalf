@@ -1132,6 +1132,114 @@ class RouteTest(LookCase):
         self.assertFalse(serve.PARKED_ASKED.is_set())
 
 
+class PushTest(LookCase):
+    """A look pushes each parked branch to its remote: a bare repo in the temp folder stands in for it."""
+
+    def origin(self):
+        bare = self.top / "origin.git"
+        git(self.top, "init", "-q", "--bare", str(bare))
+        git(self.app, "remote", "add", "origin", str(bare))
+        return bare
+
+    def there(self, bare, branch="pln-01-x"):
+        got = subprocess.run(["git", "-C", str(bare), "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], capture_output=True, text=True)
+        return got.stdout.strip()  # "" for a branch the remote doesn't have
+
+    def head(self, wt):
+        return git(wt, "rev-parse", "HEAD").stdout.strip()
+
+    def test_a_look_pushes_the_branch_it_rebased_to_its_remote(self):
+        bare = self.origin()
+        wt, store, snap = parked_one(self)
+        got = self.look(store, snap)["PLN-01"]["app"]
+        self.assertEqual((got["result"], got["remote"], got["pushed"], got["unpushed"]), ("rebased", "origin", self.head(wt), None))
+        self.assertEqual(self.there(bare), self.head(wt))
+        self.assertEqual(self.said, ["PLN-01 rebased onto main", "PLN-01 pushed to origin"])
+
+    def test_a_branch_already_on_its_trunk_is_pushed_too_and_only_once(self):
+        bare = self.origin()
+        wt, store, snap = parked_one(self, trunk_moves=False)
+        self.look(store, snap)
+        self.look(store, snap)
+        self.assertEqual(self.there(bare), self.head(wt))
+        self.assertEqual(self.said, ["PLN-01 pushed to origin"])
+
+    def test_a_branch_rebased_after_it_was_pushed_replaces_what_the_remote_has(self):
+        bare = self.origin()
+        wt, store, snap = parked_one(self)
+        self.look(store, snap)
+        first = self.head(wt)
+        commit(self.app, "d.txt", "more trunk\n")
+        self.look(store, snap)
+        self.assertNotEqual(self.head(wt), first)
+        self.assertEqual(self.there(bare), self.head(wt))
+
+    def test_a_remote_branch_someone_else_moved_is_left_as_it_is_and_the_card_says_why(self):
+        bare = self.origin()
+        wt, store, snap = parked_one(self)
+        self.look(store, snap)
+        other = self.cut(self.app, "other", "elsewhere", self.head(wt))
+        commit(other, "e.txt", "theirs\n", "someone else's commit")
+        git(other, "push", "-q", str(bare), "HEAD:refs/heads/pln-01-x")  # not through origin: the tracking ref stays behind
+        theirs = self.there(bare)
+        commit(self.app, "d.txt", "more trunk\n")
+        got = self.look(store, snap)["PLN-01"]["app"]
+        self.assertEqual((got["result"], got["pushed"]), ("rebased", None))
+        self.assertTrue(got["unpushed"])
+        self.assertEqual(self.there(bare), theirs)
+        said = len(self.said)
+        self.look(store, snap)
+        self.assertEqual((self.there(bare), len(self.said)), (theirs, said))  # tried again, said once
+
+    def test_a_push_that_failed_is_tried_again_at_the_next_look_though_nothing_moved(self):
+        bare = self.origin()
+        wt, store, snap = parked_one(self)
+        bare.rename(self.top / "away.git")
+        got = self.look(store, snap)["PLN-01"]["app"]
+        self.assertEqual((got["result"], got["pushed"]), ("rebased", None))
+        self.assertTrue(got["unpushed"])
+        (self.top / "away.git").rename(bare)
+        got = self.look(store, snap)["PLN-01"]["app"]
+        self.assertEqual((got["result"], got["pushed"], got["unpushed"]), ("rebased", self.head(wt), None))
+        self.assertEqual(self.there(bare), self.head(wt))
+        self.assertEqual(self.said.count("PLN-01 rebased onto main"), 1)  # the rebase was not run again
+
+    def test_a_branch_that_conflicts_is_pushed_as_it_is(self):
+        bare = self.origin()
+        wt = self.cut(self.app, "wt", "pln-01-x")
+        commit(wt, "a.txt", "story\n", "the story")
+        commit(self.app, "a.txt", "trunk\n")
+        store = self.store()
+        snap = self.snap(store, self.tile("PLN-01", SESSION.format(branch="pln-01-x", where="worktree `wt`")))
+        got = self.look(store, snap)["PLN-01"]["app"]
+        self.assertEqual((got["result"], got["pushed"]), ("conflicts", self.head(wt)))
+        self.assertEqual(self.there(bare), self.head(wt))
+
+    def test_a_story_whose_session_is_at_work_is_not_pushed(self):
+        bare = self.origin()
+        wt, store, snap = parked_one(self)
+        with ledger.Ledger(store).change() as state:
+            state["jobs"].append({"key": "PLN-01", "state": "started", "parked": True, "id": "s1"})
+        got = self.look(store, snap)["PLN-01"]["app"]
+        self.assertEqual((got["result"], self.there(bare)), ("skipped", ""))
+        self.assertFalse(got.get("pushed"))
+
+    def test_a_store_with_parked_push_off_pushes_nothing(self):
+        bare = self.origin()
+        self.config["parkedPush"] = False
+        wt, store, snap = parked_one(self)
+        got = self.look(store, snap)["PLN-01"]["app"]
+        self.assertEqual((got["result"], self.there(bare)), ("rebased", ""))
+        self.assertNotIn("remote", got)
+
+    def test_a_repo_with_no_remote_is_looked_at_as_before(self):
+        wt, store, snap = parked_one(self)
+        got = self.look(store, snap)["PLN-01"]["app"]
+        self.assertEqual(got["result"], "rebased")
+        self.assertNotIn("remote", got)
+        self.assertEqual(self.said, ["PLN-01 rebased onto main"])
+
+
 class DueTest(LookCase):
     def test_the_timer_is_due_after_the_stores_minutes_and_never_at_zero(self):
         store = self.store()

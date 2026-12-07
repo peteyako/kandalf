@@ -118,6 +118,15 @@ class Settings(unittest.TestCase):
         self.assertEqual(s.parallel, 2)
         self.assertEqual(len(lines), 2)
 
+    def test_parked_push_is_on_unless_board_json_turns_it_off(self):
+        s = self.store({})
+        v = settings.view(s)
+        self.assertEqual((s.parked_push, v["defaults"]["parkedPush"], v["effective"]["parkedPush"]), (True, True, True))
+        settings.apply(s, {"parkedPush": False})
+        self.assertEqual((self.on_disk()["parkedPush"], s.parked_push), (False, False))
+        settings.apply(s, {"parkedPush": None})
+        self.assertTrue(s.parked_push)
+
     def test_parked_rebase_defaults_to_ten_and_takes_zero(self):
         s = self.store({})
         v = settings.view(s)
