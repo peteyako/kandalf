@@ -1241,6 +1241,11 @@ dialog#splitDlg { width: min(560px, 94vw); max-height: 90vh; overflow-y: auto; }
 #mapEmpty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { #mapPan.glide { transition: none; } #mapSvg .m-node .m-halo, #mapSvg.focused .m-mention.lit { animation: none; } #mapSvg .m-node:is(.next, .work) .m-halo { opacity: .6; } }
 @media (max-width: 700px) { #mapMasters { display: none; } #mapPanel { width: min(290px, 80%); } #mapLegend { max-width: calc(100% - 24px); } }
+/* A minimized column: a narrow strip with its name written down it and its count; a click anywhere on it shows it again. */
+:root .column.min { flex: 0 0 auto; min-width: 0; width: auto; cursor: pointer; }
+:root .column.min .col-head { flex-direction: column; align-items: center; gap: 8px; padding-bottom: 0; margin-bottom: 0; border-bottom: 0; cursor: pointer; }
+:root .column.min .col-head .col-name { writing-mode: vertical-rl; flex: none; max-height: 60vh; padding: 12px 5px; }
+:root .column.min .col-head .col-count { margin: 0; }
 </style>
 <script>
 // The board's looks: Clean and light (the default: the first one here), Classic (the original),
@@ -2547,6 +2552,32 @@ function storyParts(card, colName) {
   });
   return { subs, desc, session, model, repos, base, tests, status, ready };
 }
+// The columns minimized in this browser, each as "<board file>#<column name>", kept per store. A minimized column
+// shows its name and count only; nothing in the board file changes.
+let minimized = null;
+const minKey = () => "board.minimized." + (STORE_NAME || location.host);
+const minId = (board, name) => board + "#" + name.trim().toLowerCase();
+const toggledMin = (ids, id) => ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id];
+function minimizedCols() {
+  if (!minimized) { try { minimized = JSON.parse(localStorage.getItem(minKey()) || "[]"); } catch { minimized = []; } }
+  if (!Array.isArray(minimized)) minimized = [];
+  return minimized;
+}
+const isMinimized = (board, name) => minimizedCols().includes(minId(board, name));
+function toggleMinimized(board, name) {
+  minimized = toggledMin(minimizedCols(), minId(board, name));
+  try { localStorage.setItem(minKey(), JSON.stringify(minimized)); } catch {}
+}
+// A column's header: its name, count and buttons (extra: the column's own, as Clear and Rebase all); a minimized one
+// has only the button that shows it again.
+function columnHeadHTML(s, count, min, extra = "") {
+  const name = `<span class="col-name">${esc(s.name)}</span><span class="col-count">${count}</span>`;
+  if (min) return `<div class="col-head" draggable="true" title="Show ${esc(s.name)}"><button data-act="mincol" aria-expanded="false" aria-label="Show ${esc(s.name)}">▸</button>${name}</div>`;
+  return `<div class="col-head" draggable="true" title="Drag to reorder columns">
+        ${name}
+        ${extra}<button data-act="mincol" aria-expanded="true" title="Minimize column">–</button><button data-act="rename" title="Rename column">✎</button><button data-act="delcol" title="Delete column">✕</button>
+      </div>`;
+}
 let expanded = new Set();
 try { expanded = new Set(JSON.parse(localStorage.getItem("board.expanded") || "[]")); } catch {}
 function toggleExpanded(key) {
@@ -3205,11 +3236,15 @@ function renderBoard() {
     col.className = "column"; col.dataset.id = s.id;
     col.dataset.kind = columnKindAttr(s.name);  // In progress, Shipped...: coloured as In flight, Done
     const shown = sortCards(s.cards.filter(c => matchesFilter(c, q) && (!stat || buildState(c, s) === stat)));
+    const count = `${q ? shown.length + "/" : ""}${s.cards.length}`;
+    if (isMinimized(file, s.name)) {  // name and count only: no tiles are drawn, and none can be dropped on it
+      col.classList.add("min");
+      col.innerHTML = columnHeadHTML(s, count, true);
+      boardEl.appendChild(col);
+      continue;
+    }
     col.innerHTML = `
-      <div class="col-head" draggable="true" title="Drag to reorder columns">
-        <span class="col-name">${esc(s.name)}</span><span class="col-count">${q ? shown.length + "/" : ""}${s.cards.length}</span>
-        ${clearButtons(s)}${parkedButtons(s)}<button data-act="rename" title="Rename column">✎</button><button data-act="delcol" title="Delete column">✕</button>
-      </div>
+      ${columnHeadHTML(s, count, false, clearButtons(s) + parkedButtons(s))}
       ${pickupHintHTML(s)}
       ${trimBlank(s.intro).length ? `<details class="col-intro"><summary>Notes</summary><div>${inline(trimBlank(s.intro).join("\n"))}</div></details>` : ""}
       <div class="cards"></div>
@@ -3978,6 +4013,7 @@ boardEl.addEventListener("click", e => {
     });
   }
   if (act === "toggle") { const f = findCard(cardEl.dataset.id); f.c.check = !f.c.check; e.stopPropagation(); return changed(); }
+  if (sec && (act === "mincol" || col.classList.contains("min"))) { toggleMinimized(file, sec.name); return render(); }
   if (act === "clearcol") return clearColumn(sec);
   if (act === "unclear") return undoClear();
   if (act === "rename") {
