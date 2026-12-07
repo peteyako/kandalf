@@ -23,6 +23,7 @@ from kandalf import agent as agents
 from kandalf import copilot_cli
 from kandalf import gitlog
 from kandalf import init
+from kandalf import jobs as ledger
 from kandalf import pickup
 from kandalf import serve
 from kandalf import store as stores
@@ -54,6 +55,15 @@ def git(path, *args):
     subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True)
 
 
+def git_version() -> tuple:
+    found = re.search(r"(\d+)\.(\d+)", subprocess.run(["git", "--version"], capture_output=True, text=True).stdout)
+    return tuple(int(n) for n in found.groups()) if found else (0, 0)
+
+
+# A squash or a rebase shows as merged only through `git merge-tree --write-tree`, which git 2.38 brought.
+NEEDS_MERGE_TREE = unittest.skipUnless(git_version() >= (2, 38), "needs git 2.38 or newer for git merge-tree --write-tree")
+
+
 def in_flight(store, text):
     """The In flight tiles of a Build board's text, as pickup is given them: the store's Plan board
     and archive log, if it has them, are read from disk. The boards have the store's own names."""
@@ -69,6 +79,8 @@ class Fake(pickup.Sessions):
     def __init__(self, **effects):
         self.started, self.resumed, self.switched, self.live, self.idle, self.n = [], [], [], set(), set(), 0
         self.stopped, self.told = [], []  # sessions stopped, and what each resumed one was told
+        self.retired, self.retire_fails = [], False  # sessions removed, and whether removing one raises
+        self.stays = False  # the agent's list can't be read, or still shows a session after it is removed
         self.asking = {}  # {id: "interrupted" or "question"} for an idle session that waits for input
         self.blocked = set()  # sessions the CLI lists as waiting for input mid-turn
         super().__init__(**effects)
@@ -104,6 +116,14 @@ class Fake(pickup.Sessions):
     def stop(self, sid):
         self.stopped.append(sid)
         self.live.discard(sid)
+
+    def removed(self, sid):
+        if self.retire_fails:
+            raise OSError("the agent did not answer")
+        if self.stays:
+            return False
+        self.retired.append(sid)
+        return True
 
 
 # What a session is told today, for a store with no pickup.md: the prompt for a plain job and a
@@ -1003,7 +1023,7 @@ class Queue(unittest.TestCase):
         self.assertIn("no merge commit", told)
         self.assertIn('take the "Ready for review" line off', told)
         self.assertIn("move the tile to the top of Done", told)  # merged with nothing outstanding: the story is closed
-        self.assertIn("leave the tile in In flight", told)  # something outstanding: it stays, and says what
+        self.assertIn("leave the tile where it is", told)  # something outstanding: it stays, and says what
         self.assertNotIn("Don't move the tile to Done", told)
         self.assertIn("for these steps, now", told)
         self.assertIn("untick its Gates sub-task or add a new unticked one", told)  # a re-run after the rebase shows on the tile
@@ -1419,6 +1439,567 @@ class Queue(unittest.TestCase):
         self.assertEqual(pickup.load(self.store)["jobs"][0]["error"], "no claude")
         self.tick("## In flight\n\n- [ ] PLN-01 **One.**\n- [ ] PLN-02 **Two.**\n")
         self.assertEqual(self.jobs(), [("PLN-01", "failed"), ("PLN-02", "started")])
+
+
+class Parked(unittest.TestCase):
+    """A story whose tile is in the Parked column keeps its job, is never started on its own, and is replied to where it is."""
+
+    ONE = "- [ ] PLN-01 **One.**\n"
+    TWO = "- [ ] PLN-02 **Two.**\n"
+    LINE = "  Claude session `ab12cd34`: `claude attach ab12cd34`. Branch `pln-01-one`, worktree `.worktrees/pln-01`.\n"
+
+    def setUp(self):
+        top = Path(tempfile.mkdtemp()).resolve()
+        (top / "app").mkdir()
+        (top / "plans").mkdir()
+        (top / "plans" / "board.json").write_text(json.dumps({"app": "../app", "trunk": "dev"}))
+        self.store = stores.Store(top / "plans")
+        self.clock = 1000
+        self.fake = Fake(now=lambda: self.clock)
+        quiet = contextlib.redirect_stdout(io.StringIO())  # pickup logs to the console
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
+        self.tick("")
+
+    def board(self, flying="", parked="", done=""):
+        return f"## In flight\n\n{flying}\n## Parked\n\n{parked}\n## Done\n\n{done}"
+
+    def tick(self, flying="", parked="", done="", later=600):
+        self.clock += later
+        snap = reader.Snapshot(self.store, {self.store.build: self.board(flying, parked, done)})
+        return pickup.tick(self.store, snap.in_flight(), parked=snap.parked(), sessions=self.fake, snap=snap)
+
+    def jobs(self):
+        return [(j["key"], j["state"]) for j in pickup.load(self.store)["jobs"]]
+
+    def job(self, key="PLN-01"):
+        return next(j for j in reversed(pickup.load(self.store)["jobs"]) if j["key"] == key)
+
+    def at_work(self):
+        self.tick(self.ONE)
+        self.assertEqual(self.jobs(), [("PLN-01", "started")])
+
+    def idle_and_parked(self):
+        """The story parked from idle: its handoff written, its session removed, so it rests paused."""
+        self.at_work()
+        self.fake.idle.add("s1")
+        self.tick(parked=self.ONE)
+        self.fake.idle.add("s1")  # it wrote its handoff and stopped
+        self.tick(parked=self.ONE)
+        self.assertEqual(self.jobs(), [("PLN-01", "paused")])
+
+    def waiting_and_parked(self):
+        """A parked story a reply started, whose session is then at work: busy."""
+        self.idle_and_parked()
+        self.assertIsNone(pickup.reply(self.store, "PLN-01", "carry on", sessions=self.fake))
+
+    def keep(self, key, repos):
+        with ledger.Ledger(self.store).change() as state:
+            state["parked"][key] = repos
+
+    def rebased_at(self, **extra):
+        return {"app": {"result": "rebased", "why": "", "files": [], "behind": 2, "trunk": "dev", "tip": "abc", "at": 5, "rebased": 5, **extra}}
+
+    def test_the_summary_carries_where_each_parked_branch_stands(self):
+        self.idle_and_parked()
+        held = self.rebased_at()
+        self.keep("PLN-01", held)
+        got = pickup.summary(self.store, sessions=self.fake)
+        self.assertEqual(got["parked"], {"PLN-01": held})
+        self.assertTrue(next(j for j in got["jobs"] if j["key"] == "PLN-01")["parked"])
+
+    def test_resolve_sends_the_parked_storys_session_in_to_rebase(self):
+        self.idle_and_parked()
+        self.keep("PLN-01", self.rebased_at(result="conflicts", files=["a.txt", "b.txt"]))
+        self.assertIsNone(pickup.resolve(self.store, "PLN-01", sessions=self.fake))
+        told = self.fake.told[-1]
+        for part in ("Rebase the branch onto dev", "a.txt, b.txt", "do not merge or push"):
+            self.assertIn(part, told)
+
+    def test_a_reply_that_stopped_a_session_and_could_not_be_sent_says_what_brings_it_back(self):
+        failed = {"state": "failed", "error": "no agent"}
+        for where in ("flying", "parked"):
+            with self.subTest(where=where):
+                self.setUp()
+                self.at_work()
+                self.fake.idle.add("s1")
+                self.tick(self.ONE)
+                if where == "parked":  # a reply started a session on the parked story, which stopped on a question
+                    self.tick(parked=self.ONE)
+                    self.fake.idle.add("s1")
+                    self.tick(parked=self.ONE)
+                    self.assertIsNone(pickup.reply(self.store, "PLN-01", "carry on", sessions=self.fake))
+                    self.fake.idle.add("s2")
+                    self.fake.asking["s2"] = "question"
+                    self.tick(parked=self.ONE)
+                    self.assertEqual(self.jobs(), [("PLN-01", "idle")])
+                self.fake.resume = self.fake.start = lambda *a, **kw: failed
+                said = pickup.reply(self.store, "PLN-01", "carry on", sessions=self.fake)
+                self.assertEqual(self.jobs(), [("PLN-01", "lost")])
+                self.assertEqual(said, "not sent: no agent. Its session was stopped to take the reply; "
+                                 + ("a reply from its card tries again" if where == "parked" else "Continue on its tile resumes it"))
+
+    def test_resolve_is_refused_while_the_storys_session_is_at_work(self):
+        self.waiting_and_parked()
+        stopped = list(self.fake.stopped)
+        self.assertEqual(pickup.resolve(self.store, "PLN-01", sessions=self.fake), "PLN-01's session is at work: wait for it to stop")
+        self.assertEqual(self.fake.stopped, stopped)
+
+    def test_resolve_is_refused_for_a_story_that_isnt_parked(self):
+        self.at_work()
+        self.assertEqual(pickup.resolve(self.store, "PLN-01", sessions=self.fake), "PLN-01 isn't parked")
+        self.assertEqual(pickup.resolve(self.store, "PLN-09", sessions=self.fake), "PLN-09 isn't parked")
+
+    def test_a_merge_after_the_board_rebased_asks_for_the_storys_tests_first(self):
+        self.idle_and_parked()
+        self.keep("PLN-01", self.rebased_at())
+        with ledger.Ledger(self.store).change() as state:
+            next(j for j in state["jobs"] if j["key"] == "PLN-01")["rebased"] = 5
+        told = pickup.reply_text(self.store, self.job(), "", ["merge"])
+        self.assertIn("The board rebased this branch onto dev while it was parked, after its gates ran: "
+                      "run the tests for what PLN-01 changes before you fast-forward dev.", told)
+
+    def test_a_merge_reply_remembers_a_rebase_after_the_story_left_parked(self):
+        self.idle_and_parked()
+        with ledger.Ledger(self.store).change() as state:
+            next(j for j in state["jobs"] if j["key"] == "PLN-01")["rebased"] = 5
+            state["parked"].clear()
+        told = pickup.reply_text(self.store, self.job(), "", ["merge"])
+        self.assertIn("The board rebased this branch onto dev", told)
+
+    def test_a_merge_with_no_rebase_since_parking_says_nothing_of_it(self):
+        self.idle_and_parked()
+        self.keep("PLN-01", self.rebased_at(result="current", rebased=None))
+        self.assertNotIn("The board rebased", pickup.reply_text(self.store, self.job(), "", ["merge"]))
+        self.assertNotIn("The board rebased", pickup.reply_text(self.store, self.job(), "", ["squash"]))
+
+    def test_an_idle_story_that_is_parked_writes_its_handoff_and_loses_its_session(self):
+        self.at_work()
+        self.fake.idle.add("s1")
+        self.tick(parked=self.ONE)
+        self.assertEqual((self.fake.stopped, self.job().get("pausing"), self.job()["parked"]), (["s1"], True, True))
+        self.assertEqual(self.fake.resumed, ["s1-full"])
+        for word in ("parked", "Handoff"):
+            self.assertIn(word, self.fake.told[-1])
+        self.assertEqual(self.fake.retired, [])  # not before it has stopped
+        self.fake.idle.add("s1")
+        self.tick(parked=self.ONE)
+        job = self.job()
+        self.assertEqual((self.jobs(), job["parked"], job.get("retired"), self.fake.retired), ([("PLN-01", "paused")], True, True, ["s1"]))
+
+    def test_a_session_waiting_on_a_question_whose_tile_is_parked_puts_the_question_in_its_handoff(self):
+        self.at_work()
+        self.fake.idle.add("s1")
+        self.fake.asking["s1"] = "question"
+        self.tick(self.ONE)
+        self.assertEqual(self.job()["waiting"], "question")
+        self.tick(parked=self.ONE)
+        self.assertEqual((self.fake.stopped, self.job().get("pausing")), (["s1"], True))
+        self.assertIn("If you were waiting on an answer from the person, put the question in the handoff", self.fake.told[-1])
+
+    def test_a_session_at_work_whose_tile_is_parked_writes_its_handoff_and_loses_its_session(self):
+        self.at_work()
+        self.tick(parked=self.ONE)
+        self.assertEqual((self.fake.stopped, self.job().get("pausing"), self.fake.retired), (["s1"], True, []))
+        self.assertIn("Handoff", self.fake.told[-1])
+        self.fake.idle.add("s1")  # it wrote its handoff and stopped
+        self.tick(parked=self.ONE)
+        self.assertEqual((self.jobs(), self.job()["parked"], self.fake.retired), ([("PLN-01", "paused")], True, ["s1"]))
+
+    def test_a_gone_session_whose_tile_is_parked_is_paused_with_the_handoff_it_has(self):
+        self.at_work()
+        self.fake.live.discard("s1")
+        self.tick(self.ONE)
+        self.assertEqual(self.jobs(), [("PLN-01", "lost")])
+        self.tick(parked=self.ONE)
+        self.assertEqual((self.jobs(), self.job()["parked"], self.fake.resumed, self.fake.retired), ([("PLN-01", "paused")], True, [], ["s1"]))
+
+    def test_a_session_that_cannot_be_resumed_for_the_handoff_is_paused_and_removed(self):
+        self.at_work()
+        self.fake.idle.add("s1")
+        self.tick(self.ONE)
+        with ledger.Ledger(self.store).change() as state:
+            state["jobs"][0].pop("session")
+        self.tick(parked=self.ONE)
+        self.assertEqual((self.jobs(), self.job()["parked"], self.fake.resumed, self.fake.retired), ([("PLN-01", "paused")], True, [], ["s1"]))
+
+    def test_a_parked_storys_session_is_removed_only_once(self):
+        self.idle_and_parked()
+        self.tick(parked=self.ONE)
+        self.tick(parked=self.ONE)
+        self.assertEqual(self.fake.retired, ["s1"])
+
+    def test_a_retire_that_fails_is_tried_again_at_the_next_look(self):
+        self.fake.retire_fails = True
+        self.at_work()
+        self.tick(parked=self.ONE)
+        self.fake.idle.add("s1")
+        self.tick(parked=self.ONE)
+        self.assertEqual((self.jobs(), self.job().get("retired"), self.fake.retired), ([("PLN-01", "paused")], None, []))
+        self.fake.retire_fails = False
+        self.tick(parked=self.ONE)
+        self.assertEqual((self.job().get("retired"), self.fake.retired), (True, ["s1"]))
+
+    def test_a_session_that_is_still_on_the_list_is_not_marked_removed_and_is_tried_again(self):
+        self.fake.stays = True
+        self.at_work()
+        self.tick(parked=self.ONE)
+        self.fake.idle.add("s1")
+        self.tick(parked=self.ONE)
+        self.assertEqual((self.jobs(), self.job().get("retired"), self.fake.retired), ([("PLN-01", "paused")], None, []))
+        self.tick(parked=self.ONE)
+        self.assertNotIn("retired", self.job())
+        self.fake.stays = False
+        self.tick(parked=self.ONE)
+        self.assertEqual((self.job().get("retired"), self.fake.retired), (True, ["s1"]))
+
+    def test_a_removal_that_cannot_be_done_is_said_once(self):
+        self.fake.stays = True
+        self.at_work()
+        self.tick(parked=self.ONE)
+        self.fake.idle.add("s1")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.tick(parked=self.ONE)
+            self.tick(parked=self.ONE)
+            self.tick(parked=self.ONE)
+        self.assertEqual(out.getvalue().count("could not be removed"), 1)
+
+    def test_removed_is_true_only_when_the_agents_list_is_read_and_no_longer_shows_the_session(self):
+        lists, done = [], []
+
+        def known():
+            return lists.pop(0)
+
+        with mock.patch.object(pickup.agent, "known", known), \
+                mock.patch.object(pickup.agent, "stop", lambda sid: done.append(("stop", sid))), \
+                mock.patch.object(pickup.agent, "remove", lambda sid: done.append(("remove", sid))):
+            lists[:] = [None]
+            self.assertFalse(pickup.removed("s1"))  # the list can't be read
+            lists[:] = [{"s2": "idle"}]
+            self.assertTrue(pickup.removed("s1"))  # not on it
+            self.assertEqual(done, [])
+            lists[:] = [{"s1": "idle"}, {"s1": "idle"}]
+            self.assertFalse(pickup.removed("s1"))  # still listed after it was removed
+            lists[:] = [{"s1": "idle"}, None]
+            self.assertFalse(pickup.removed("s1"))  # the list can't be read afterwards
+            lists[:] = [{"s1": "idle"}, {}]
+            self.assertTrue(pickup.removed("s1"))
+        self.assertEqual(done, [("stop", "s1"), ("remove", "s1")] * 3)
+
+    def test_a_handoff_turn_that_hangs_on_a_parked_card_can_be_stopped(self):
+        self.at_work()
+        self.tick(parked=self.ONE)
+        self.assertTrue(self.job()["pausing"])
+        self.assertTrue(pickup.pause(self.store, "PLN-01", sessions=self.fake))
+        self.assertEqual((self.jobs(), self.job()["parked"], self.fake.stopped), ([("PLN-01", "paused")], True, ["s1", "s1"]))
+        self.tick(parked=self.ONE)
+        self.assertEqual((self.job().get("retired"), self.fake.retired), (True, ["s1"]))
+
+    def test_pause_is_still_refused_for_a_parked_story_that_is_not_pausing(self):
+        self.idle_and_parked()
+        self.assertIsNone(pickup.reply(self.store, "PLN-01", "carry on", sessions=self.fake))
+        self.assertFalse(pickup.pause(self.store, "PLN-01", sessions=self.fake))
+
+    def test_a_session_another_live_job_has_is_not_removed_for_a_copied_session_line(self):
+        self.tick(self.TWO)
+        self.assertEqual(self.jobs(), [("PLN-02", "started")])
+        with ledger.Ledger(self.store).change() as state:
+            state["jobs"][0]["id"] = "ab12cd34"  # the session the copied line names
+        self.fake.live.add("ab12cd34")
+        self.fake.idle.add("ab12cd34")
+        self.tick(self.TWO, parked=self.ONE + self.LINE)
+        self.tick(self.TWO, parked=self.ONE + self.LINE)
+        self.assertEqual((self.fake.retired, self.job()["state"]), ([], "paused"))
+        self.assertNotIn("retired", self.job())
+
+    def test_a_story_paused_with_the_pause_button_and_then_parked_has_its_session_removed(self):
+        self.at_work()
+        self.assertTrue(pickup.pause(self.store, "PLN-01", sessions=self.fake))
+        self.fake.idle.add("s1")
+        self.tick(self.ONE)
+        self.assertEqual(self.jobs(), [("PLN-01", "paused")])
+        self.tick(parked=self.ONE)
+        self.assertEqual((self.job()["parked"], self.job().get("retired"), self.fake.retired), (True, True, ["s1"]))
+
+    def test_a_parked_story_whose_session_could_not_be_stopped_is_not_marked_parked_and_holds_no_slot(self):
+        self.at_work()
+        def failing(sid):
+            raise OSError("no")
+        self.fake.stop = failing
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.tick(parked=self.ONE)
+            self.tick(parked=self.ONE)
+        self.assertNotIn("parked", self.job())
+        self.assertNotIn("is parked", out.getvalue())
+        self.assertEqual(out.getvalue().count("could not be stopped"), 1)
+        self.tick(self.TWO, parked=self.ONE)  # it holds no slot: PLN-02 starts beside it
+        self.assertEqual((self.jobs(), self.fake.started), ([("PLN-01", "started"), ("PLN-02", "started")], ["PLN-01", "PLN-02"]))
+        self.assertTrue(self.job("PLN-01")["stuck"])
+        self.tick(self.ONE + self.TWO)  # back in flight: no longer parked, so the note goes
+        self.assertNotIn("stuck", self.job("PLN-01"))
+
+    def test_a_story_told_to_merge_and_then_parked_is_left_to_finish(self):
+        self.at_work()
+        self.fake.idle.add("s1")
+        self.tick(self.ONE)
+        self.assertIsNone(pickup.reply(self.store, "PLN-01", "", ["merge"], sessions=self.fake))
+        self.assertTrue(self.job()["closing"])
+        stopped, resumed = list(self.fake.stopped), list(self.fake.resumed)
+        self.tick(parked=self.ONE)
+        self.assertEqual((self.jobs(), self.job()["parked"], self.job().get("pausing")), ([("PLN-01", "started")], True, None))
+        self.assertEqual((self.fake.stopped, self.fake.resumed, self.fake.retired), (stopped, resumed, []))
+
+    def test_a_reply_to_a_parked_story_ends_with_its_session_removed_again(self):
+        self.idle_and_parked()
+        resumed = len(self.fake.resumed)
+        self.assertIsNone(pickup.reply(self.store, "PLN-01", "carry on", sessions=self.fake))
+        self.assertEqual(self.job()["id"], "s2")
+        self.assertNotIn("retired", self.job())
+        self.tick(parked=self.ONE)
+        self.assertEqual(self.jobs(), [("PLN-01", "started")])
+        self.fake.idle.add("s2")
+        self.tick(parked=self.ONE)
+        self.assertEqual((self.jobs(), self.fake.retired, len(self.fake.resumed)), ([("PLN-01", "paused")], ["s1", "s2"], resumed))
+
+    def test_a_parked_session_that_asked_a_question_is_kept_for_the_answer(self):
+        self.idle_and_parked()
+        self.assertIsNone(pickup.reply(self.store, "PLN-01", "carry on", sessions=self.fake))
+        self.fake.idle.add("s2")
+        self.fake.asking["s2"] = "question"
+        self.tick(parked=self.ONE)
+        self.tick(parked=self.ONE)
+        self.assertEqual((self.jobs(), self.job()["waiting"], self.fake.retired), ([("PLN-01", "idle")], "question", ["s1"]))
+
+    def test_a_new_session_on_a_parked_story_clears_the_removed_mark(self):
+        self.idle_and_parked()
+        self.assertTrue(self.job()["retired"])
+        self.assertIsNone(pickup.reply(self.store, "PLN-01", "carry on", sessions=self.fake))
+        self.assertNotIn("retired", self.job())
+
+    def test_a_queued_story_that_is_parked_gives_up_its_place(self):
+        self.tick(self.ONE + self.TWO)
+        self.assertEqual(self.jobs(), [("PLN-01", "started"), ("PLN-02", "waiting")])
+        self.tick(self.ONE, parked=self.TWO)
+        self.assertEqual(self.jobs(), [("PLN-01", "started")])
+
+    def test_a_parked_story_is_never_picked_up(self):
+        for text in ("- [ ] PLN-01 **One.**\n  No pickup.\n", self.ONE):
+            self.tick(parked=text)
+            self.tick(parked=text)
+            self.assertEqual((self.jobs(), self.fake.started), ([], []))
+
+    def test_a_parked_story_at_work_holds_no_slot(self):
+        self.idle_and_parked()
+        self.assertIsNone(pickup.reply(self.store, "PLN-01", "carry on", sessions=self.fake))
+        self.assertEqual(self.jobs(), [("PLN-01", "started")])
+        self.tick(self.TWO, parked=self.ONE)
+        self.assertEqual((self.jobs(), self.fake.started), ([("PLN-01", "started"), ("PLN-02", "started")], ["PLN-01", "PLN-01*", "PLN-02"]))
+
+    def test_a_parked_story_that_waits_for_the_person_moved_back_in_flight_is_not_picked_up_again(self):
+        self.idle_and_parked()
+        self.assertIsNone(pickup.reply(self.store, "PLN-01", "carry on", sessions=self.fake))
+        self.fake.idle.add("s2")
+        self.fake.asking["s2"] = "question"
+        self.tick(parked=self.ONE)
+        self.tick(self.ONE)
+        self.assertEqual((self.jobs(), self.fake.started), ([("PLN-01", "idle")], ["PLN-01", "PLN-01*"]))
+        self.assertNotIn("parked", self.job())
+
+    def test_a_paused_parked_story_moved_back_in_flight_is_taken_over(self):
+        self.at_work()
+        self.tick(parked=self.ONE)
+        self.fake.idle.add("s1")
+        self.tick(parked=self.ONE)
+        self.tick(self.ONE)
+        self.assertEqual((self.jobs(), self.fake.started), ([("PLN-01", "started")], ["PLN-01", "PLN-01*"]))
+        self.assertNotIn("parked", self.job())
+
+    def test_a_tile_parked_after_its_job_ended_gets_it_back_as_gone(self):
+        self.at_work()
+        self.fake.idle.add("s1")
+        self.tick(done=self.ONE)
+        self.assertEqual(self.jobs(), [("PLN-01", "ended")])
+        self.fake.live.discard("s1")  # its session has gone since
+        self.tick(parked=self.ONE + self.LINE)
+        self.assertEqual((self.jobs(), self.job()["parked"], self.job()["id"], self.fake.retired), ([("PLN-01", "paused")], True, "s1", ["s1"]))
+        self.tick(parked=self.ONE + self.LINE)
+        self.assertEqual((self.jobs(), self.fake.retired), ([("PLN-01", "paused")], ["s1"]))  # not ended again, nor removed again
+
+    def test_a_tile_parked_with_only_a_session_line_gets_a_job_that_leaves_its_session_alone(self):
+        self.fake.live.add("ab12cd34")
+        self.fake.idle.add("ab12cd34")
+        self.tick(parked=self.ONE + self.LINE)
+        self.assertEqual((self.jobs(), self.fake.retired, self.fake.stopped), ([("PLN-01", "paused")], [], []))
+        job = self.job()
+        self.assertEqual((job["parked"], job["adopted"], job["id"], job["branch"], job["title"]), (True, True, "ab12cd34", "pln-01-one", "One"))
+        self.assertEqual(job["repos"], [{"name": self.store.main_repo.name, "worktree": job["worktree"], "trunk": "dev"}])
+        self.assertTrue(job["worktree"].endswith(".worktrees/pln-01"))
+        self.tick(parked=self.ONE + self.LINE)
+        self.assertEqual((self.jobs(), self.fake.started, self.fake.retired, self.fake.stopped), ([("PLN-01", "paused")], [], [], []))
+
+    def test_a_reply_to_an_adopted_story_starts_the_boards_own_session_and_only_that_one_is_removed(self):
+        self.fake.live.add("ab12cd34")
+        self.fake.idle.add("ab12cd34")
+        self.tick(parked=self.ONE + self.LINE)
+        self.assertIsNone(pickup.reply(self.store, "PLN-01", "carry on", sessions=self.fake))
+        self.assertNotIn("adopted", self.job())
+        self.assertNotIn("ab12cd34", self.fake.stopped)
+        self.fake.idle.add("s1")
+        self.tick(parked=self.ONE + self.LINE)
+        self.assertEqual((self.jobs(), self.fake.retired), ([("PLN-01", "paused")], ["s1"]))
+
+    def test_a_reply_that_resumes_an_adopted_session_keeps_it_adopted_and_it_is_never_removed(self):
+        for waiting in (None, "question"):  # the person's session at work, or waiting on a question, when the tile is parked
+            with self.subTest(waiting=waiting):
+                self.setUp()
+                self.fake.live.add("ab12cd34")
+                if waiting:
+                    self.fake.idle.add("ab12cd34")
+                    self.fake.asking["ab12cd34"] = waiting
+                self.tick(parked=self.ONE + self.LINE)
+                self.assertTrue(self.job()["adopted"])
+                with mock.patch.object(self.fake, "full_id", lambda sid: sid + "-full", create=True):
+                    self.assertIsNone(pickup.reply(self.store, "PLN-01", "carry on", sessions=self.fake))
+                self.assertEqual((self.fake.resumed, self.fake.started, self.job()["id"]), (["ab12cd34-full"], [], "ab12cd34"))
+                self.assertTrue(self.job()["adopted"])
+                self.fake.idle.add("ab12cd34")
+                self.fake.asking.pop("ab12cd34", None)
+                for _ in range(3):
+                    self.tick(parked=self.ONE + self.LINE)
+                self.assertEqual((self.jobs(), self.fake.retired), ([("PLN-01", "paused")], []))
+
+    def test_a_tile_that_opts_out_of_pickup_gets_no_job_when_parked_and_its_session_is_left_alone(self):
+        self.fake.live.add("ab12cd34")
+        self.fake.idle.add("ab12cd34")
+        for extra in ("  No pickup: a session of mine has this.\n", "  Task.\n"):
+            with self.subTest(extra=extra):
+                self.tick(parked=self.ONE + extra + self.LINE)
+                self.tick(parked=self.ONE + extra + self.LINE)
+                self.assertEqual((self.jobs(), self.fake.retired, self.fake.stopped), ([], [], []))
+
+    def test_a_tile_parked_after_a_failed_start_gets_a_job_of_its_own_and_the_failed_one_stays(self):
+        with ledger.Ledger(self.store).change() as state:
+            state["jobs"].append({"key": "PLN-01", "title": "One", "state": "failed", "id": "s9", "error": "no", "at": 0})
+        self.tick(parked=self.ONE + self.LINE)
+        self.assertEqual(self.jobs(), [("PLN-01", "failed"), ("PLN-01", "paused")])
+        self.assertEqual((self.job()["id"], self.job()["adopted"], self.fake.retired), ("ab12cd34", True, []))
+
+    def test_a_reply_to_a_parked_story_is_not_paused_for_being_out_of_in_flight(self):
+        self.idle_and_parked()
+        self.assertIsNone(pickup.reply(self.store, "PLN-01", "carry on", sessions=self.fake))
+        self.tick(parked=self.ONE)
+        self.assertEqual((self.jobs(), self.fake.stopped[-1:], self.job().get("pausing")), ([("PLN-01", "started")], ["s1"], None))
+        self.assertEqual(self.fake.resumed, ["s1-full"])
+
+    def test_a_merge_reply_to_a_paused_parked_story_is_taken_over_by_a_new_session(self):
+        self.at_work()
+        self.tick(parked=self.ONE)
+        self.fake.idle.add("s1")
+        self.tick(parked=self.ONE)
+        self.assertEqual(self.jobs(), [("PLN-01", "paused")])
+        self.assertIsNone(pickup.reply(self.store, "PLN-01", "", ["merge"], sessions=self.fake))
+        self.assertEqual((self.fake.started, self.fake.resumed), (["PLN-01", "PLN-01*"], ["s1-full"]))  # resumed once, to write its handoff
+        self.assertIn("fast-forward dev to it", self.fake.told[-1])
+        self.assertEqual((self.jobs(), self.job()["parked"]), ([("PLN-01", "started")], True))
+
+    def test_a_parked_story_whose_tile_reaches_done_is_ended(self):
+        self.idle_and_parked()
+        self.assertIsNone(pickup.reply(self.store, "PLN-01", "", ["merge"], sessions=self.fake))
+        self.fake.idle.add("s2")
+        self.tick(done=self.ONE)
+        self.assertEqual(self.jobs(), [("PLN-01", "ended")])
+        self.assertNotIn("parked", self.job())
+
+    def test_a_closing_reply_says_to_leave_the_tile_where_it_is(self):
+        self.idle_and_parked()
+        self.assertIsNone(pickup.reply(self.store, "PLN-01", "", ["merge"], sessions=self.fake))
+        self.assertIn("leave the tile where it is", self.fake.told[-1])
+        self.assertNotIn("leave the tile in In flight", self.fake.told[-1])
+
+    def test_the_buttons_a_parked_card_does_not_have_are_refused(self):
+        self.idle_and_parked()
+        self.assertFalse(pickup.restart(self.store, "PLN-01", sessions=self.fake))
+        self.assertFalse(pickup.restart(self.store, "PLN-01", sessions=self.fake, nudge=True))
+        self.assertEqual((self.fake.started, self.fake.resumed), (["PLN-01"], ["s1-full"]))  # only the handoff resume
+
+    def test_pause_is_refused_for_a_parked_story_at_work(self):
+        self.idle_and_parked()
+        pickup.reply(self.store, "PLN-01", "carry on", sessions=self.fake)
+        self.assertFalse(pickup.pause(self.store, "PLN-01", sessions=self.fake))
+        self.assertNotIn("pausing", self.job())
+
+    def test_requeue_is_refused_for_a_paused_parked_story(self):
+        self.at_work()
+        self.tick(parked=self.ONE)
+        self.fake.idle.add("s1")
+        self.tick(parked=self.ONE)
+        self.assertFalse(pickup.requeue(self.store, "PLN-01", sessions=self.fake))
+        self.assertFalse(pickup.restart(self.store, "PLN-01", sessions=self.fake, nudge=True))
+        self.assertEqual(self.jobs(), [("PLN-01", "paused")])
+
+    def being_rebased(self, key="PLN-01", on=True):
+        with ledger.Ledger(self.store).change() as state:
+            if on:
+                state["rebasing"][f"{key}/app"] = {"worktree": "/x/wt", "branch": "pln-01-one", "tip": "0" * 40, "at": self.clock}
+            else:
+                state["rebasing"].clear()
+
+    def test_a_reply_and_resolve_are_refused_while_the_branch_is_being_rebased(self):
+        self.idle_and_parked()
+        self.being_rebased()
+        why = "PLN-01's branch is being rebased: try again in a moment"
+        self.assertEqual(pickup.reply(self.store, "PLN-01", "", ["merge"], sessions=self.fake), why)
+        self.assertEqual(pickup.resolve(self.store, "PLN-01", sessions=self.fake), why)
+        self.assertEqual((self.fake.started, self.jobs()), (["PLN-01"], [("PLN-01", "paused")]))
+        self.being_rebased(on=False)
+        self.assertIsNone(pickup.reply(self.store, "PLN-01", "", ["merge"], sessions=self.fake))
+        self.assertEqual(self.fake.started, ["PLN-01", "PLN-01*"])
+
+    def test_another_storys_rebase_does_not_hold_a_reply(self):
+        self.idle_and_parked()
+        self.being_rebased("PLN-011")
+        self.assertIsNone(pickup.reply(self.store, "PLN-01", "carry on", sessions=self.fake))
+
+    def test_a_tile_moved_back_in_flight_while_its_branch_is_rebased_starts_at_a_later_look(self):
+        self.idle_and_parked()
+        self.being_rebased()
+        self.tick(self.ONE)
+        self.tick(self.ONE)
+        self.assertEqual((self.jobs(), self.fake.started), ([("PLN-01", "waiting")], ["PLN-01"]))
+        self.being_rebased(on=False)
+        self.tick(self.ONE)
+        self.assertEqual((self.jobs(), self.fake.started), ([("PLN-01", "started")], ["PLN-01", "PLN-01*"]))
+
+    def test_continue_and_start_now_wait_while_the_branch_is_being_rebased(self):
+        self.at_work()
+        self.fake.idle.add("s1")
+        self.tick(self.ONE)
+        self.being_rebased()
+        self.assertFalse(pickup.restart(self.store, "PLN-01", sessions=self.fake, nudge=True))
+        self.assertEqual((self.fake.stopped, self.fake.resumed), ([], []))
+        with ledger.Ledger(self.store).change() as state:
+            state["jobs"].append({"key": "PLN-03", "title": "Three", "state": "waiting", "at": 0})
+        self.being_rebased("PLN-03")
+        self.assertFalse(pickup.start_now(self.store, "PLN-03", sessions=self.fake))
+        self.being_rebased(on=False)
+        self.assertTrue(pickup.start_now(self.store, "PLN-03", sessions=self.fake))
+        self.assertTrue(pickup.restart(self.store, "PLN-01", sessions=self.fake, nudge=True))
+
+    def test_a_story_queued_behind_one_being_rebased_is_started_in_its_place(self):
+        self.idle_and_parked()
+        self.being_rebased()
+        self.tick(self.ONE + self.TWO)
+        self.assertEqual(self.jobs(), [("PLN-01", "waiting"), ("PLN-02", "started")])
+
+    def test_start_now_is_refused_for_a_parked_job(self):
+        self.idle_and_parked()
+        state = pickup.load(self.store)
+        state["jobs"][0].update(state="waiting")  # tick never leaves a parked job waiting; the guard holds anyway
+        pickup.save(self.store, state)
+        self.assertFalse(pickup.start_now(self.store, "PLN-01", sessions=self.fake))
+        self.assertEqual(self.fake.started, ["PLN-01"])
 
 
 class MergeAll(unittest.TestCase):
@@ -2408,6 +2989,542 @@ class Tidy(unittest.TestCase):
         self.assertEqual(serve.unmerged_done(st, board), {"PLN-07": ["pln-07-small-thing"]})
         git(app, "merge", "-q", "--ff-only", name)
         self.assertEqual(serve.unmerged_done(st, board), {})
+
+
+class TidyMerged(unittest.TestCase):
+    """A story merged from the board and in Done is tidied at once, and its branch on the remote goes when that is safe."""
+
+    def setUp(self):
+        self.top = top = Path(tempfile.mkdtemp()).resolve()
+        self.app, plans, self.origin = top / "app", top / "plans", top / "origin.git"
+        (self.app / "docs").mkdir(parents=True)
+        plans.mkdir()
+        (plans / "board.json").write_text(json.dumps({"app": "../app", "trunk": "dev"}))
+        (self.app / "docs" / "plans").symlink_to("../../plans")
+        (self.app / "README").write_text("app\n")
+        git(self.app, "init", "-q", "-b", "dev")
+        self.commit(self.app, "init")
+        git(top, "init", "-q", "--bare", str(self.origin))  # the remote is always a bare repo in a temp dir
+        git(self.app, "remote", "add", "origin", str(self.origin))
+        self.store = stores.Store(plans)
+        self.path, self.branch = pickup.prepare(self.store, {"key": "PLN-07", "title": "Small thing"})
+        (self.path / "feature").write_text("done\n")
+        self.commit(self.path, "the work")
+        self.tile = ("- [x] PLN-07 **Small thing.**\n  Claude session `ab12cd34`: `claude attach ab12cd34`. "
+                     f"Branch `{self.branch}`, worktree `{pickup.worktree_label(self.store, self.path)}`. Model `opus`. Started {DAY}.")
+        self.clock = 5000
+        self.said = []
+        self.set_job()
+        quiet = contextlib.redirect_stdout(io.StringIO())  # a reply logs to the console
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
+
+    def set_job(self, **extra):
+        job = {"key": "PLN-07", "title": "Small thing", "id": "ab12cd34", "state": "ended", "tidy": True,
+               "branch": self.branch, "worktree": str(self.path), **extra}
+        pickup.save(self.store, {"inflight": [], "jobs": [job]})
+
+    def commit(self, repo, message):
+        git(repo, "add", "-A")
+        git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", message)
+
+    def merge_into_trunk(self):
+        git(self.app, "merge", "-q", "--ff-only", self.branch)
+
+    def has_branch(self):
+        return pickup._git(self.app, "rev-parse", "--verify", "--quiet", f"refs/heads/{self.branch}").returncode == 0
+
+    def on_origin(self, ref):
+        got = subprocess.run(["git", "-C", str(self.origin), "rev-parse", "--verify", "--quiet", f"refs/heads/{ref}"], capture_output=True)
+        return got.returncode == 0
+
+    def push(self, *refs):
+        git(self.app, "push", "-q", "origin", *refs)  # only ever to the bare repo in the temp dir
+
+    def board(self, column="Done"):
+        tile = self.tile if column == "Done" else self.tile.replace("[x]", "[ ]")
+        return reader.Snapshot(self.store, {self.store.build: f"## In flight\n\n## Parked\n\n## Done\n\n".replace(f"## {column}\n\n", f"## {column}\n\n{tile}\n\n")})
+
+    def job(self):
+        return pickup.load(self.store)["jobs"][-1]
+
+    def run_it(self, snap=None, later=0, sessions=lambda: {}):
+        self.clock += later
+        return pickup.tidy_merged(self.store, snap or self.board(),
+                                  sessions=pickup.Sessions(sessions=sessions, retire=lambda sid: True),
+                                  now=self.clock, log=self.said.append)
+
+    def reply(self, actions, state="idle", parked=False):
+        fake = Fake(now=lambda: 9000)
+        fake.live.add("s1")
+        fake.idle.add("s1")
+        job = {"key": "PLN-07", "title": "Small thing", "id": "s1", "session": "s1-full", "state": state,
+               "branch": self.branch, "worktree": str(self.path), **({"parked": True} if parked else {})}
+        pickup.save(self.store, {"inflight": [], "jobs": [job]})
+        return pickup.reply(self.store, "PLN-07", "", actions, sessions=fake)
+
+    def test_a_squash_without_a_merge_is_refused_for_a_parked_story(self):
+        self.assertEqual(self.reply(["squash"], parked=True), "PLN-07 is parked: it is squashed when it is merged, so tick Merge too")
+        self.assertEqual(self.reply(["squash", "push"], parked=True), "PLN-07 is parked: it is squashed when it is merged, so tick Merge too")
+
+    def test_a_squash_with_a_merge_is_sent_for_a_parked_story(self):
+        self.assertIsNone(self.reply(["squash", "merge"], parked=True))
+
+    def test_a_squash_alone_is_still_sent_for_a_story_in_flight(self):
+        self.assertIsNone(self.reply(["squash"]))
+
+    def test_a_merge_reply_marks_the_story_to_be_tidied(self):
+        self.assertIsNone(self.reply(["merge"]))
+        self.assertTrue(self.job()["tidy"])
+
+    def test_a_reply_without_a_merge_does_not_mark_the_story(self):
+        self.assertIsNone(self.reply(["push"]))
+        self.assertNotIn("tidy", self.job())
+
+    def test_a_story_merged_from_the_board_and_in_done_is_tidied(self):
+        self.merge_into_trunk()
+        said = self.run_it()
+        self.assertIn("removed worktree pln-07", said)
+        self.assertFalse(self.path.exists() or self.has_branch())
+        self.assertNotIn("tidy", self.job())
+
+    def test_a_story_whose_merge_did_not_land_is_left_alone(self):
+        self.merge_into_trunk()
+        for column in ("In flight", "Parked"):
+            self.assertEqual(self.run_it(self.board(column)), [])
+            self.assertTrue(self.path.exists() and self.has_branch())
+            self.assertTrue(self.job()["tidy"])
+
+    def test_a_story_in_done_whose_branch_is_not_in_the_trunk_is_kept_and_said_once(self):
+        self.assertEqual(self.run_it(), [])
+        self.assertEqual(len(self.said), 1)
+        self.assertIn("the branch isn't in dev yet", self.said[0])
+        self.run_it(later=60)
+        self.assertEqual(len(self.said), 1)
+        self.assertTrue(self.path.exists() and self.has_branch() and self.job()["tidy"])
+        self.merge_into_trunk()
+        self.assertIn("removed worktree pln-07", self.run_it(later=60))
+        self.assertNotIn("tidy", self.job())
+
+    def test_a_story_whose_tile_leaves_done_unmerged_loses_its_tidy_mark(self):
+        for column in ("Parked", "In flight"):
+            self.set_job()
+            self.run_it(later=60)  # in Done, its branch not in the trunk: kept
+            self.assertEqual((self.job()["tidy"], self.job()["tidy_in_done"]), (True, True))
+            self.run_it(self.board(column), later=60)
+            self.assertEqual([k for k in ("tidy", "tidy_in_done", "tidy_said", "remote") if k in self.job()], [], column)
+        self.merge_into_trunk()
+        self.assertEqual(self.run_it(later=60), [])  # back in Done much later: nothing is tidied at once
+        self.assertTrue(self.path.exists() and self.has_branch())
+
+    def test_a_story_told_to_merge_keeps_its_mark_until_its_tile_has_been_in_done(self):
+        self.merge_into_trunk()
+        self.run_it(self.board("Parked"))
+        self.assertTrue(self.job()["tidy"])
+        self.assertIn("removed worktree pln-07", self.run_it(later=60))
+
+    def test_a_new_message_to_the_session_takes_the_tidy_mark_off(self):
+        self.assertIsNone(self.reply(["merge"]))
+        self.assertTrue(self.job()["tidy"])
+        fake = Fake(now=lambda: 9100)
+        fake.live.add("s1")
+        fake.idle.add("s1")
+        self.assertIsNone(pickup.reply(self.store, "PLN-07", "hold on, don't merge yet", sessions=fake))
+        self.assertNotIn("tidy", self.job())
+
+    def test_a_story_whose_branch_is_being_rebased_is_tidied_at_a_later_look(self):
+        self.merge_into_trunk()
+        with ledger.Ledger(self.store).change() as state:
+            state["rebasing"]["PLN-07/app"] = {"worktree": str(self.path), "branch": self.branch, "tip": "0" * 40, "at": self.clock}
+        self.assertEqual(self.run_it(), [])
+        self.assertTrue(self.path.exists() and self.has_branch() and self.job()["tidy"])
+        with ledger.Ledger(self.store).change() as state:
+            state["rebasing"].clear()
+        self.assertIn("removed worktree pln-07", self.run_it(later=60))
+
+    def test_a_story_whose_session_is_still_at_work_is_not_tidied_yet(self):
+        self.set_job(state="started")
+        self.assertEqual(self.run_it(sessions=lambda: {"ab12cd34": "busy"}), [])
+        self.assertTrue(self.path.exists() and self.has_branch() and self.job()["tidy"])
+
+    def test_the_branch_is_deleted_on_the_remote_when_the_trunk_is_pushed(self):
+        self.merge_into_trunk()
+        self.push("dev", self.branch)
+        self.assertTrue(self.on_origin(self.branch))
+        said = self.run_it()
+        self.assertTrue(any("deleted branch" in l for l in said))
+        self.assertFalse(self.on_origin(self.branch))
+        self.assertTrue(self.on_origin("dev"))
+        self.assertNotIn("remote", self.job())
+
+    def test_the_remote_branch_stays_while_the_trunk_is_not_pushed_and_goes_once_it_is(self):
+        self.push(self.branch)
+        self.merge_into_trunk()
+        self.run_it()
+        self.assertTrue(self.on_origin(self.branch))
+        self.assertTrue(any("can't be shown to be in origin/dev" in l for l in self.said))
+        self.assertEqual(list(self.job()["remote"]), ["app"])
+        self.push("dev")
+        self.run_it(later=pickup.REMOTE_RETRY + 1)
+        self.assertFalse(self.on_origin(self.branch))
+        self.assertNotIn("remote", self.job())
+
+    def test_a_branch_never_pushed_asks_nothing_of_the_remote(self):
+        self.merge_into_trunk()
+        with mock.patch.object(pickup, "_push_delete") as pushed:
+            self.run_it()
+            self.run_it(later=pickup.REMOTE_RETRY + 1)
+        pushed.assert_not_called()
+        self.assertFalse(self.has_branch())
+        self.assertNotIn("remote", self.job())
+
+    def test_a_remote_delete_that_fails_is_tried_again_no_sooner_than_ten_minutes(self):
+        self.merge_into_trunk()
+        self.push("dev", self.branch)
+        failing = mock.Mock(return_value=(False, "remote: permission denied"))
+        with mock.patch.object(pickup, "_push_delete", failing):
+            self.run_it()
+            self.assertEqual(failing.call_count, 1)
+            self.run_it(later=pickup.REMOTE_RETRY - 1)
+            self.assertEqual(failing.call_count, 1)
+            self.run_it(later=2)
+            self.assertEqual(failing.call_count, 2)
+        self.assertTrue(self.on_origin(self.branch))
+        self.assertIn("remote", self.job())
+        self.assertEqual(len([l for l in self.said if "permission denied" in l]), 1)  # said once while it does not change
+        self.run_it(later=pickup.REMOTE_RETRY + 1)
+        self.assertFalse(self.on_origin(self.branch))
+
+    def test_a_story_merged_by_hand_is_not_tidied_at_once(self):
+        self.set_job()
+        pickup.save(self.store, {"inflight": [], "jobs": [{k: v for k, v in self.job().items() if k != "tidy"}]})
+        self.merge_into_trunk()
+        self.assertEqual(self.run_it(), [])
+        self.assertTrue(self.path.exists() and self.has_branch())
+
+    def test_tidy_false_keeps_everything(self):
+        (self.store.dir / "board.json").write_text(json.dumps({"app": "../app", "trunk": "dev", "tidy": False}))
+        self.store = stores.Store(self.store.dir)
+        self.merge_into_trunk()
+        self.push("dev", self.branch)
+        self.assertEqual(self.run_it(), [])
+        self.assertTrue(self.path.exists() and self.has_branch() and self.on_origin(self.branch))
+        self.assertTrue(self.job()["tidy"])
+
+    def test_a_tidy_that_keeps_everything_deletes_nothing_on_the_remote(self):
+        self.merge_into_trunk()
+        self.push("dev", self.branch)
+        (self.path / "scratch").write_text("not committed\n")
+        self.run_it()
+        self.assertTrue(self.on_origin(self.branch) and self.has_branch())
+
+    def test_only_the_storys_branch_is_deleted_on_the_remote(self):
+        git(self.app, "branch", "other")
+        self.merge_into_trunk()
+        self.push("dev", self.branch, "other")
+        self.run_it()
+        self.assertFalse(self.on_origin(self.branch))
+        self.assertTrue(self.on_origin("dev") and self.on_origin("other"))
+
+    def test_a_remote_branch_is_kept_when_the_trunk_was_rewound_after_the_first_try(self):
+        self.push("dev")
+        self.push(self.branch)
+        self.merge_into_trunk()
+        self.run_it()  # the trunk with the merge isn't on origin: it stays
+        self.assertTrue(self.on_origin(self.branch) and not self.has_branch())
+        git(self.app, "reset", "-q", "--hard", "origin/dev")  # the merge is thrown away, the remote branch is the only copy
+        self.run_it(later=pickup.REMOTE_RETRY + 1)
+        self.assertTrue(self.on_origin(self.branch))
+
+    def test_a_remote_branch_is_kept_when_the_local_branch_was_gone_before_the_tidy(self):
+        self.push("dev")
+        self.push(self.branch)
+        git(self.app, "worktree", "remove", "--force", str(self.path))
+        git(self.app, "branch", "-q", "-D", self.branch)  # in the temp repo only
+        self.run_it()
+        self.run_it(later=pickup.REMOTE_RETRY + 1)
+        self.assertTrue(self.on_origin(self.branch))
+        self.assertNotIn("tidy", self.job())
+
+    def test_a_remote_branch_ahead_of_the_local_one_is_kept(self):
+        self.push("dev")
+        (self.path / "more").write_text("pushed from elsewhere\n")
+        self.commit(self.path, "more work")
+        self.push(self.branch)
+        git(self.path, "reset", "-q", "--hard", "HEAD~1")
+        self.merge_into_trunk()
+        self.push("dev")
+        self.run_it()
+        self.run_it(later=pickup.REMOTE_RETRY + 1)
+        self.assertTrue(self.on_origin(self.branch))
+
+    @NEEDS_MERGE_TREE
+    def test_a_branch_pushed_before_a_rebase_goes_once_the_rebased_trunk_is_pushed(self):
+        self.push("dev", self.branch)
+        (self.app / "other").write_text("trunk moved\n")
+        self.commit(self.app, "trunk moves")
+        git(self.path, "rebase", "-q", "dev")
+        self.merge_into_trunk()
+        self.push("dev")  # the branch on origin has the old commits: not ancestors of dev
+        self.run_it()
+        self.assertFalse(self.on_origin(self.branch))
+
+    @NEEDS_MERGE_TREE
+    def test_a_squash_merged_branch_goes_though_the_remote_trunk_moved_on_after_it(self):
+        git(self.app, "merge", "-q", "--squash", self.branch)
+        self.commit(self.app, "the squash")
+        self.push("dev", self.branch)
+        other = self.top / "other"
+        git(self.top, "clone", "-q", str(self.origin), str(other))
+        git(other, "checkout", "-q", "dev")
+        (other / "feature").write_text("changed after the squash\n")
+        git(other, "add", "-A")
+        git(other, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "trunk moves on")
+        git(other, "push", "-q", "origin", "dev")  # to the bare repo in the temp dir
+        git(self.app, "fetch", "-q", "origin")
+        self.run_it()
+        self.assertFalse(self.on_origin(self.branch))
+
+    def test_a_remote_branch_that_moved_on_after_the_check_is_not_deleted(self):
+        self.push("dev", self.branch)
+        self.merge_into_trunk()
+        self.push("dev")
+        other = self.top / "other"
+        git(self.top, "clone", "-q", str(self.origin), str(other))
+        git(other, "checkout", "-q", self.branch)
+        (other / "late").write_text("pushed after the check's ref was read\n")
+        git(other, "add", "-A")
+        git(other, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "late")
+        git(other, "push", "-q", "origin", self.branch)  # to the bare repo; the app's remote-tracking ref is stale
+        self.run_it()
+        self.assertTrue(self.on_origin(self.branch))
+        self.assertIn("remote", self.job())
+
+    def test_a_story_in_two_repos_deletes_only_where_the_remote_trunk_has_the_merge(self):
+        api, api_origin = self.top / "api", self.top / "api-origin.git"
+        api.mkdir()
+        git(api, "init", "-q", "-b", "dev")
+        (api / "README").write_text("api\n")
+        self.commit(api, "init")
+        git(self.top, "init", "-q", "--bare", str(api_origin))
+        git(api, "remote", "add", "origin", str(api_origin))
+        (self.store.dir / "board.json").write_text(json.dumps({"app": "../app", "trunk": "dev", "repos": {"api": "../api"}}))
+        self.store = stores.Store(self.store.dir)
+        git(self.app, "worktree", "remove", "--force", str(self.path))
+        git(self.app, "branch", "-q", "-D", self.branch)
+        job = {"key": "PLN-07", "title": "Small thing"}
+        cuts, _ = pickup.prepare_all(self.store, job, [self.store.repo("app"), self.store.repo("api")])
+        for cut in cuts:
+            wt = Path(cut["worktree"])
+            (wt / "feature").write_text("done\n")
+            self.commit(wt, "the work")
+        self.set_job(repos=cuts, worktree=cuts[0]["worktree"])
+        for repo in (self.app, api):
+            git(repo, "push", "-q", "origin", "dev")
+            git(repo, "merge", "-q", "--ff-only", self.branch)
+            git(repo, "push", "-q", "origin", self.branch)
+        git(self.app, "push", "-q", "origin", "dev")  # only app's origin has the trunk with the merge
+        self.tile = "- [x] PLN-07 **Small thing.**"
+        self.run_it()
+        got = lambda origin_dir: subprocess.run(["git", "-C", str(origin_dir), "rev-parse", "--verify", "--quiet", f"refs/heads/{self.branch}"],
+                                                capture_output=True).returncode == 0
+        self.assertFalse(got(self.origin))
+        self.assertTrue(got(api_origin))
+        self.assertEqual(list(self.job()["remote"]), ["api"])
+
+    def test_a_story_cut_from_a_base_branch_goes_by_that_branch(self):
+        git(self.app, "branch", "release", "dev")
+        self.push("dev", "release", self.branch)
+        git(self.app, "checkout", "-q", "release")
+        self.merge_into_trunk()
+        git(self.app, "checkout", "-q", "dev")
+        self.push("release")  # release has the merge on origin, dev doesn't
+        self.set_job(repos=[{"name": "app", "worktree": str(self.path), "trunk": "release"}])
+        self.run_it()
+        self.assertFalse(self.on_origin(self.branch))
+
+    def test_a_merge_reply_that_interrupts_a_session_at_work_marks_the_job(self):
+        self.assertIsNone(self.reply(["merge"], state="started"))
+        self.assertTrue(self.job()["tidy"])
+
+    def test_a_remote_entry_is_given_to_the_job_that_was_read(self):
+        self.merge_into_trunk()
+        self.push("dev", self.branch)
+        real = pickup._tidy_merged_one
+
+        def with_a_newer_job(store, job, *args):
+            state = pickup.load(store)
+            state["jobs"].append({"key": "PLN-07", "title": "Small thing", "id": "new1", "state": "started", "branch": self.branch})
+            pickup.save(store, state)
+            return real(store, job, *args)
+        with mock.patch.object(pickup, "_tidy_merged_one", with_a_newer_job):
+            self.run_it()
+        self.assertNotIn("remote", pickup.load(self.store)["jobs"][-1])
+        self.assertNotIn("tidy", pickup.load(self.store)["jobs"][0])
+
+    def test_a_story_waiting_to_be_tidied_or_to_lose_its_remote_branch_is_pending(self):
+        self.assertTrue(pickup.pending(self.store))
+        pickup.save(self.store, {"inflight": [], "jobs": [{"key": "PLN-07", "title": "Small thing", "id": "a", "state": "ended", "remote": {"app": {}}}]})
+        self.assertTrue(pickup.pending(self.store))
+        pickup.save(self.store, {"inflight": [], "jobs": [{"key": "PLN-07", "title": "Small thing", "id": "a", "state": "ended"}]})
+        self.assertFalse(pickup.pending(self.store))
+
+    def test_a_remote_branch_is_kept_when_a_failed_look_left_an_entry_and_the_local_branch_was_deleted_after(self):
+        self.push("dev", self.branch)  # work pushed, never merged
+        self.run_it()
+        self.assertTrue(self.has_branch() and self.on_origin(self.branch))
+        git(self.app, "worktree", "remove", "--force", str(self.path))
+        git(self.app, "branch", "-q", "-D", self.branch)  # in the temp repo only
+        self.run_it(later=pickup.REMOTE_RETRY + 1)
+        self.run_it(later=2 * pickup.REMOTE_RETRY + 2)
+        self.assertTrue(self.on_origin(self.branch))
+
+    def test_a_remote_branch_with_work_after_a_marker_squash_is_kept(self):
+        git(self.app, "merge", "-q", "--squash", self.branch)
+        self.commit(self.app, f"Squash of {self.branch}")
+        (self.path / "feature").write_text("done, and more after the squash\n")
+        self.commit(self.path, "late work")
+        self.push("dev", self.branch)
+        self.run_it()
+        self.run_it(later=pickup.REMOTE_RETRY + 1)
+        self.assertTrue(self.on_origin(self.branch))
+
+    def test_a_branch_named_like_a_ref_path_never_names_the_trunk_on_the_remote(self):
+        self.push("dev")
+        git(self.app, "push", "-q", "origin", "dev:refs/heads/heads/dev")
+        git(self.app, "fetch", "-q", "origin")
+        subprocess.run(["git", "-C", str(self.origin), "update-ref", "-d", "refs/heads/heads/dev"], check=True)  # the bare repo in the temp dir
+        self.assertFalse(pickup.drop_remote(self.app, "origin", "heads/dev", "dev")[0])
+        self.assertTrue(self.on_origin("dev"))
+
+    def test_a_story_kept_on_one_look_and_tidied_on_the_next_deletes_by_the_entry_of_the_look_that_tidied(self):
+        self.merge_into_trunk()
+        self.push("dev", self.branch)
+        (self.path / "scratch").write_text("not committed\n")
+        self.run_it()
+        self.assertTrue(self.has_branch() and self.on_origin(self.branch))
+        (self.path / "scratch").unlink()
+        self.run_it(later=pickup.REMOTE_RETRY + 1)
+        self.assertFalse(self.on_origin(self.branch))
+
+    def kept_with_an_entry(self):
+        """A look that kept everything (an uncommitted file) after noting where the merged branch was pushed."""
+        self.push("dev", self.branch)
+        self.merge_into_trunk()
+        (self.path / "scratch").write_text("x\n")
+        self.run_it()
+        self.assertEqual(list(self.job()["remote"]), ["app"])
+
+    def test_a_look_whose_trunk_was_rewound_replaces_the_last_looks_entry_with_none(self):
+        self.kept_with_an_entry()
+        git(self.app, "reset", "-q", "--hard", "origin/dev")  # the merge is thrown away
+        self.run_it(later=pickup.REMOTE_RETRY + 1)
+        self.assertNotIn("remote", self.job())
+        self.assertTrue(self.on_origin(self.branch))
+
+    def test_a_look_after_new_work_was_pushed_drops_the_entry_even_when_tidy_fails(self):
+        for error in (OSError("boom"), RuntimeError("boom")):
+            with self.subTest(error=type(error).__name__):
+                self.setUp()
+                self.kept_with_an_entry()
+                (self.path / "feature").write_text("more\n")
+                self.commit(self.path, "more work")
+                self.push(self.branch)
+                with mock.patch.object(pickup, "tidy", side_effect=error):
+                    if isinstance(error, OSError):
+                        self.run_it(later=pickup.REMOTE_RETRY + 1)
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            self.run_it(later=pickup.REMOTE_RETRY + 1)
+                self.assertNotIn("remote", self.job())
+                self.assertTrue(self.job()["tidy"] and self.on_origin(self.branch))
+
+    def test_a_story_with_no_repos_left_drops_an_entry_it_had(self):
+        self.push("dev", self.branch)
+        state = pickup.load(self.store)
+        job = state["jobs"][-1]
+        job.pop("worktree")
+        job["repos"] = []
+        job["remote"] = {"app": {"remote": "origin", "branch": self.branch, "trunk": "dev",
+                                 "tip": pickup._rev(self.app, f"refs/heads/{self.branch}"), "trunk_at": pickup._rev(self.app, "refs/heads/dev")}}
+        pickup.save(self.store, state)
+        self.run_it()
+        self.run_it(later=pickup.REMOTE_RETRY + 1)
+        self.assertNotIn("remote", self.job())
+        self.assertTrue(self.on_origin(self.branch))
+
+    def test_the_watch_notes_the_same_time_for_its_tidy_and_the_remote_try(self):
+        self.push(self.branch)  # its trunk isn't on origin: the delete is tried, and waits
+        state = pickup.load(self.store)
+        state["jobs"][-1].pop("tidy")
+        state["jobs"][-1]["remote"] = {"app": {"remote": "origin", "branch": self.branch, "trunk": "dev"}}
+        pickup.save(self.store, state)
+        ctx = {}
+        with mock.patch.object(serve, "SESSIONS", pickup.Sessions(sessions=lambda: {}, retire=lambda sid: True)), \
+                mock.patch.object(serve.time, "time", return_value=7000.5):
+            serve.tidy_merged_now(self.store, self.board(), ctx)
+        self.assertEqual((ctx["tidied"], self.job()["remote_tried"]), (7000.5, 7000.5))
+
+    def server_look(self):
+        """The watch's own call (serve.tidy_merged_now), with sessions that run no agent."""
+        with mock.patch.object(serve, "SESSIONS", pickup.Sessions(sessions=lambda: {}, retire=lambda sid: True)):
+            serve.tidy_merged_now(self.store, self.board(), {})
+
+    def test_a_squash_named_only_by_its_commit_message_is_not_taken_for_a_merge(self):
+        git(self.app, "merge", "-q", "--squash", self.branch)
+        self.commit(self.app, f"Squash of {self.branch}")
+        (self.app / "feature").write_text("changed on the trunk after the squash\n")
+        self.commit(self.app, "trunk moves on")
+        self.server_look()
+        self.assertTrue(self.path.exists() and self.has_branch() and self.job()["tidy"])
+
+    def test_a_reopened_story_whose_branch_reuses_a_merged_ones_name_is_not_tidied(self):
+        git(self.app, "merge", "-q", "--squash", self.branch)
+        self.commit(self.app, f"Squash of {self.branch}")
+        git(self.app, "worktree", "remove", "--force", str(self.path))
+        git(self.app, "branch", "-q", "-D", self.branch)  # the first story was merged and tidied
+        path, branch = pickup.prepare(self.store, {"key": "PLN-07", "title": "Small thing"})
+        self.assertEqual(branch, self.branch)  # the same name again, cut from a trunk that names it
+        (path / "again").write_text("new work, not merged\n")
+        self.commit(path, "the new work")
+        self.server_look()
+        self.assertTrue(path.exists() and self.has_branch() and self.job()["tidy"])
+
+    def test_a_delete_on_the_remote_never_waits_on_a_person(self):
+        got = []
+        done = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch.object(pickup.subprocess, "run", side_effect=lambda *a, **kw: got.append(kw) or done), \
+                mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("GIT_SSH_COMMAND", None)
+            os.environ.pop("GIT_SSH", None)
+            pickup._push_delete(self.app, "origin", self.branch, "0" * 40)
+            os.environ["GIT_SSH_COMMAND"] = "ssh -i my-key"
+            pickup._push_delete(self.app, "origin", self.branch, "0" * 40)
+        pushes = [kw for kw in got if kw.get("env")]
+        self.assertEqual(len(pushes), 2)
+        for kw in pushes:
+            self.assertEqual((kw["stdin"], kw["start_new_session"], kw["env"]["GIT_TERMINAL_PROMPT"]),
+                             (subprocess.DEVNULL, os.name == "posix", "0"))
+        self.assertEqual([kw["env"]["GIT_SSH_COMMAND"] for kw in pushes], ["ssh -o BatchMode=yes", "ssh -i my-key"])
+
+    def test_a_delete_on_the_remote_keeps_the_persons_own_ssh_command(self):
+        git(self.app, "config", "core.sshCommand", "ssh -i repo-key")
+        got = []
+        done = subprocess.CompletedProcess([], 0, "", "")
+        real = subprocess.run
+        with mock.patch.object(pickup.subprocess, "run", side_effect=lambda cmd, **kw: real(cmd, **kw) if "config" in cmd else (got.append(kw) or done)), \
+                mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("GIT_SSH_COMMAND", None)
+            os.environ.pop("GIT_SSH", None)
+            pickup._push_delete(self.app, "origin", self.branch, "0" * 40)
+        self.assertNotIn("GIT_SSH_COMMAND", got[0]["env"])
+
+    def test_the_trunk_is_never_deleted_on_the_remote(self):
+        self.push("dev")
+        with mock.patch.object(pickup, "_push_delete") as pushed:
+            self.assertFalse(pickup.drop_remote(self.app, "origin", "dev", "dev")[0])
+        pushed.assert_not_called()
+        self.assertTrue(self.on_origin("dev"))
 
 
 class Naming(unittest.TestCase):

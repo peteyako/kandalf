@@ -68,6 +68,7 @@ from . import agent, pickup  # noqa: E402  a tile that lands in In flight goes t
 from . import drafts  # noqa: E402  a decision's options, drafted by a session
 from . import organize  # noqa: E402  the map's stories sorted into domains by a session
 from . import split  # noqa: E402  a story split into sub-stories proposed by a session
+from . import parked  # noqa: E402  the parked stories' branches, rebased behind their trunk
 from . import remind  # noqa: E402  a desktop reminder for a tile that is due
 from . import jobs as ledger  # noqa: E402  board-pickup.json, the record of each pickup job
 from . import renaming  # noqa: E402  the move from plans.md and backlog.md to build.md and plan.md
@@ -359,6 +360,11 @@ PICKUP_RECHECK = 20  # seconds between looks at the sessions while a job waits o
 # Set by /api/draft (and a draft that didn't finish ending) so the drafts' turn looks at once;
 # the turn clears it. An Event, as the handler threads set it and the watch's thread reads it.
 DRAFTS_ASKED = threading.Event()
+# Set by /api/pickup's Rebase and Rebase all so the parked turn looks at once; the turn clears it.
+# PARKED_FORCE holds the story keys asked for (True: every parked story); a look takes it (take_parked_force).
+PARKED_ASKED = threading.Event()
+PARKED_FORCE: set = set()
+_parked_force_lock = threading.Lock()
 # Set by /api/organize and /api/organize/end so the organize turn looks at once; the turn clears it.
 ORGANIZE_ASKED = threading.Event()
 # Set by /api/split and /api/split/end so the split turn looks at once; the turn clears it.
@@ -873,10 +879,19 @@ def watch_turn(store, ctx: dict):
         if at is not None and settled and (at != ctx["seen"] or (busy and time.time() - ctx["last"] > PICKUP_RECHECK)):
             ctx["seen"], ctx["last"] = at, time.time()
             snap = reader.Snapshot.read(store)
-            pickup.tick(store, snap.in_flight(), sessions=SESSIONS, snap=snap)
+            pickup.tick(store, snap.in_flight(), parked=snap.parked(), sessions=SESSIONS, snap=snap)
+            tidy_merged_now(store, snap, ctx)
             tidy_stragglers(store, ctx["told"])
+        elif at is not None and settled and time.time() - ctx.get("tidied", 0) > pickup.REMOTE_RETRY and pickup.pending(store):
+            tidy_merged_now(store, reader.Snapshot.read(store), ctx)  # a delete on a remote is due on a board that stays still
     except Exception as e:  # a bad look must not end the watch
         pickup.log(f"the look at {board.name} failed: {e}")
+
+
+def tidy_merged_now(store, snap, ctx: dict):
+    """Tidy the stories merged from the board (pickup.tidy_merged), noting when the watch last did."""
+    ctx["tidied"] = now = time.time()
+    pickup.tidy_merged(store, snap, sessions=SESSIONS, now=now)
 
 
 def board_mtimes(store) -> tuple:
@@ -1035,11 +1050,97 @@ def watch_reminders_turn(store, ctx: dict):
         ctx["r_error"] = str(e)
 
 
+def ask_parked(keys):
+    """Ask for the parked turn to look at once, forcing the story keys given (True: every parked story)."""
+    with _parked_force_lock:
+        if keys is True:
+            PARKED_FORCE.add(True)
+        else:
+            PARKED_FORCE.update(keys)
+    PARKED_ASKED.set()
+
+
+def take_parked_force():
+    """The stories the buttons asked a look to force, as parked.look takes them: True for all, else
+    a set of keys; what was asked is cleared."""
+    with _parked_force_lock:
+        asked = set(PARKED_FORCE)
+        PARKED_FORCE.clear()
+    return True if True in asked else asked
+
+
+def look_parked(store, snap, force, ctx: dict):
+    """One parked.look, run on a thread of its own: a failure is said once until it changes (ctx's p_error)."""
+    try:
+        parked.look(store, snap, force=force)
+        ctx["p_error"] = None
+    except Exception as e:
+        if str(e) != ctx.get("p_error"):
+            pickup.log(f"the parked look failed: {e}")
+        ctx["p_error"] = str(e)
+
+
+PARKED_SETTLE_EVERY = 60  # seconds between tries at a rebase claim left standing, so one git can't abort isn't tried every turn
+
+
+def _settle_claims(store, ctx: dict, now: float):
+    """End and forget the rebases the ledger still claims (parked.recover), when it claims any, at
+    most every PARKED_SETTLE_EVERY seconds: on a turn with no look, and no look running."""
+    try:
+        if ledger.Ledger(store).read()["rebasing"] and now - ctx.get("p_settled", 0.0) >= PARKED_SETTLE_EVERY:
+            ctx["p_settled"] = now
+            parked.recover(store)
+    except Exception as e:
+        pickup.log(f"settling the parked rebases failed: {e}")
+
+
+def watch_parked_turn(store, ctx: dict):
+    """The parked stories' turn, when pickup is on and can run: at the first turn the rebases
+    the server's last run left half way are aborted (parked.recover), then a look (parked.look)
+    runs when one was asked for (PARKED_ASKED, forcing the keys PARKED_FORCE holds) or the
+    parkedRebase minutes have passed since the last look began (parked.due). A look can take
+    minutes, so it runs on a daemon thread kept in ctx's p_thread, one at a time: while one runs
+    nothing is started, and what was asked waits for the next turn. A board with no tile in a
+    Parked column has no look and starts no thread. A turn with no look settles the claims of
+    rebases the ledger still holds (parked.recover), so one left by a rebase git couldn't abort
+    doesn't hold the story's session once the rebase is gone; with none, it does no git work.
+    ctx's p_last is when the last look began."""
+    if pickup.why_off(store):
+        return
+    if not ctx.get("p_recovered"):
+        ctx["p_recovered"] = True
+        try:
+            parked.recover(store)
+        except Exception as e:
+            pickup.log(f"the parked recovery at the start failed: {e}")
+    thread = ctx.get("p_thread")
+    if thread is not None and thread.is_alive():
+        return
+    now = time.time()
+    asked = PARKED_ASKED.is_set()
+    if not (asked or parked.due(store, ctx.get("p_last", 0.0), now)):
+        return _settle_claims(store, ctx, now)
+    try:
+        snap = reader.Snapshot.read(store)
+    except Exception as e:  # what was asked for stays for the next turn
+        if str(e) != ctx.get("p_error"):
+            pickup.log(f"the parked look failed: {e}")
+        ctx["p_error"] = str(e)
+        return
+    PARKED_ASKED.clear()
+    ctx["p_last"] = now
+    force = take_parked_force()
+    if not snap.parked():  # nothing parked: no look and no thread
+        return _settle_claims(store, ctx, now)
+    ctx["p_thread"] = threading.Thread(target=look_parked, args=(store, snap, force, ctx), daemon=True)
+    ctx["p_thread"].start()
+
+
 def watch_pickups(store, every: float = 2.0):
     """Forever, from the server's start: move the store to Plan and Build if it is due and free
     to, say what is in flight, adopt what has no session when pickup can run, look at the drafts
     and the organize and split runs once, then a watch_move_turn, a watch_drafts_turn, a
-    watch_organize_turn, a watch_split_turn, a watch_reminders_turn and a watch_turn every few seconds, so pickup
+    watch_organize_turn, a watch_split_turn, a watch_parked_turn, a watch_reminders_turn and a watch_turn every few seconds, so pickup
     follows board.json."""
     moving = {"m_before": old_board_mtimes(store)}  # at the start nothing of the server's is being written
     watch_move_turn(store, moving)
@@ -1081,6 +1182,10 @@ def watch_pickups(store, every: float = 2.0):
             watch_split_turn(store, ctx)
         except Exception as e:  # nor a bad split turn
             pickup.log(f"the split turn failed: {e}")
+        try:
+            watch_parked_turn(store, ctx)
+        except Exception as e:  # nor a bad parked turn
+            pickup.log(f"the parked turn failed: {e}")
         watch_reminders_turn(store, ctx)  # catches its own failures, and runs with pickup off
         try:
             watch_turn(store, ctx)
@@ -1653,6 +1758,26 @@ class Handler(BaseHTTPRequestHandler):
             why = pickup.why_off(self.store)
             if why:
                 return self.send_json(409, {"error": why})
+            if data.get("rebaseAll"):  # {rebaseAll: true}: Rebase all in the Parked column
+                snap = self.snapshot(self.plans / self.store.build)
+                ask_parked(True)
+                return self.send_json(200, {**pickup_reply(self.store), "rebasing": [s["key"] for s in parked.stories(self.store, snap)]})
+            if data.get("rebase") or data.get("resolve"):  # {key, rebase: true}: Rebase on a parked tile; {key, resolve: true}: Resolve
+                key = data.get("key", "")
+                snap = self.snapshot(self.plans / self.store.build)
+                if data.get("resolve"):
+                    why = pickup.resolve(self.store, key, sessions=SESSIONS, snap=snap)
+                    if why:
+                        return self.send_json(409, {"error": why, **pickup_reply(self.store)})
+                    return self.send_json(200, pickup_reply(self.store))
+                job = ledger.Ledger(self.store).latest(key)
+                if not (job and job.get("parked")) and not any(t["key"] == key for t in snap.parked()):
+                    return self.send_json(409, {"error": f"{key} isn't parked", **pickup_reply(self.store)})
+                why = pickup.rebase_refused(job) if job else None
+                if why:
+                    return self.send_json(409, {"error": why, **pickup_reply(self.store)})
+                ask_parked([key])
+                return self.send_json(200, {**pickup_reply(self.store), "rebasing": [key]})
             if "reply" in data:  # {key, reply: text, steps: [squash, merge, push]}: the reply box
                 why = pickup.reply(self.store, data.get("key", ""), data.get("reply") or "", data.get("steps") or [], sessions=SESSIONS,
                                    snap=self.snapshot(self.plans / self.store.build))
@@ -1673,15 +1798,18 @@ class Handler(BaseHTTPRequestHandler):
                 if not pickup.pause(self.store, data.get("key", ""), sessions=SESSIONS):
                     return self.send_json(409, {"error": "that tile has no session at work to pause, or it couldn't be stopped", **pickup_reply(self.store)})
                 return self.send_json(200, pickup_reply(self.store))
+            # A refused start or resume says so when the story's branch is being rebased.
+            rebasing = lambda: pickup.rebasing_why(ledger.Ledger(self.store).read(), data.get("key", ""))  # noqa: E731
             if data.get("continue"):
                 if not pickup.restart(self.store, data.get("key", ""), sessions=SESSIONS, nudge=True):
-                    return self.send_json(409, {"error": "that tile's session couldn't be stopped to continue it, or the board didn't start one", **pickup_reply(self.store)})
+                    why = rebasing() or "that tile's session couldn't be stopped to continue it, or the board didn't start one"
+                    return self.send_json(409, {"error": why, **pickup_reply(self.store)})
                 return self.send_json(200, pickup_reply(self.store))
             if data.get("restart") and reader.Snapshot.read(self.store).is_task(data.get("key", "")):
                 return self.send_json(409, {"error": f"{data.get('key')} is a task; a task isn't given to an agent."})
             act = pickup.restart if data.get("restart") else pickup.start_now
             if not act(self.store, data.get("key", ""), sessions=SESSIONS):
-                return self.send_json(409, {"error": "that tile has no session to start", **pickup_reply(self.store)})
+                return self.send_json(409, {"error": rebasing() or "that tile has no session to start", **pickup_reply(self.store)})
             return self.send_json(200, pickup_reply(self.store))
         if u.path in ("/api/clear", "/api/unclear"):
             p = self.target(parse_qs(u.query))

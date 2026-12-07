@@ -12,14 +12,26 @@ The state file:
            "behind": the key it waits for, "model", "id", "session": the full session id,
            "branch", "worktree", "started", "error",
            "closing": told to merge, so it may move its own tile to Done,
+           "tidy": a merge was asked of the session: tidy_merged tidies the story once its tile is in Done (and clears it);
+           a new session for the job (begin) clears it, and so does its tile leaving Done after it was there ("tidy_in_done"),
+           "tidy_said": what was last said on the console about what tidy kept,
+           "remote": {repo name: {"remote", "branch", "trunk", "tip", "trunk_at"}}: where the branch was pushed, to delete there (drop_remote),
+           "remote_tried": when that was last tried, "remote_said": what was last said about what stays,
+           "parked": the story sits in the Parked column, paused with its session removed ("retired": it has been),
+           "adopted": its session is one the board didn't start (built from its tile's session line): parking never
+           stops or removes it (a resume of it keeps the mark; begin clears it for a session of a new id), "unremoved": why its session could not be removed yet (said once; begin clears it),
+           "stuck": its session could not be stopped to park it (said once; unpark clears it),
            "master", "limit": a master's sub-story, and how many of them work at once}],
+ "parked": {what the Parked column keeps, by story key},
+ "rebasing": {"KEY/REPO": the rebase running now, so a stopped server can end it; while a story has one,
+              nothing starts, resumes or tidies a session in its worktrees (rebasing)},
  "merges": {master key: a run merging its finished sub-stories one at a time:
             {"state": "merging" | "finished", "current": the key being merged now (None once finished), "left": [keys still to],
              "merged": [keys done], "skipped": [{"key", "why"}] left out, "steps": the steps beside the merge,
              "sent": whether the current one was sent its merge, "waiting": why it isn't yet}}}
 
 A job changes state only through the transitions below (queue, requeue, unqueue, begin, saw,
-pausing, paused, lose, end, close, mark_ready, and merges_start, merges_sent,
+pausing, paused, lose, end, close, mark_ready, park, unpark, revive, and merges_start, merges_sent,
 merges_wait, merges_landed, merges_skip and merges_drop for a master's merge run). Each holds its rule, raising ValueError on a job
 it isn't for, and returns the line to say on the console, or None when there is nothing to say.
 """
@@ -71,6 +83,8 @@ def _loaded(path: Path) -> dict:
     state = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     state.setdefault("inflight", None)
     state.setdefault("jobs", [])
+    state.setdefault("parked", {})
+    state.setdefault("rebasing", {})
     for run in state.get("merges", {}).values():  # a run from before runs carried on: its current was sent, and a stopped one is finished
         run.setdefault("skipped", [])
         if run["state"] == "merging":
@@ -186,6 +200,12 @@ class Ledger:
         return [j for j in self._jobs() if j.get("branch")]
 
 
+def rebasing(state: dict, key: str) -> bool:
+    """Whether one of the story's branches is being rebased now (an entry "KEY/REPO" in the state's
+    "rebasing"). Read inside the transaction that would start, resume or tidy its session."""
+    return any(name.startswith(f"{key}/") for name in state.get("rebasing", {}))
+
+
 # ---------- the transitions ----------
 def _not_for(job, what: str):
     raise ValueError(f"{job['key']} is {job['state']}: {what}")
@@ -242,8 +262,15 @@ def begin(job: dict, launched: dict, now: float, how: str = "picked up") -> str:
     done, for the console. An ended job is done with, and never begun again."""
     if job["state"] == "ended":
         _not_for(job, "an ended job is done with")
+    before = job.get("id")
     job.update(launched)
     job.pop("behind", None)
+    # Of the session before: this one is not told to merge (reply marks it again when it is), and one
+    # with a new id is the board's own; a resume of an adopted session leaves it the person's.
+    for gone in ("retired", "unremoved", "tidy", "tidy_in_done", "tidy_said"):
+        job.pop(gone, None)
+    if job.get("id") != before:
+        job.pop("adopted", None)
     job["started"] = int(now)
     name = f"{job['key']} \"{job['title']}\""
     if job["state"] != "started":
@@ -258,6 +285,15 @@ def pauses_on_leaving(job: dict, seen, in_flight: bool, now: float) -> bool:
     merge (closing): that one may move its own tile to Done, and is left to finish."""
     gone = not in_flight and job["state"] == "started" and not job.get("pausing") and not job.get("closing")
     return gone and (seen == "busy" or now - job.get("started", 0) < SETTLE)
+
+
+def parks_with_handoff(job: dict, seen, now: float) -> bool:
+    """True when a job whose tile was just parked has a session to ask for its handoff: one at work
+    or idle that is still there (or just started, SETTLE), and not told to merge (closing) nor
+    already writing a handoff (pausing)."""
+    if job["state"] not in ("started", "idle") or job.get("closing") or job.get("pausing"):
+        return False
+    return seen is not None or (job["state"] == "started" and now - job.get("started", 0) < SETTLE)
 
 
 def saw(job: dict, seen, in_flight: bool, now: float, why):
@@ -310,13 +346,47 @@ def pausing(job: dict):
 def paused(job: dict, said: str) -> str:
     """Put a story aside: its tile gives up its place until Continue, or the Queue button, has
     a new session take over from its handoff. For a session at work, or one writing its handoff
-    (pausing). said: what follows "is paused" on the console."""
-    if job["state"] != "started" and not job.get("pausing"):
+    (pausing). A parked job, whose session is idle or gone, is paused too: parking puts a story
+    aside whatever its session was doing. said: what follows "is paused" on the console."""
+    resting = job.get("parked") and job["state"] in ("idle", "lost")
+    if job["state"] != "started" and not job.get("pausing") and not resting:
         _not_for(job, "only a session at work, or one writing its handoff, is paused")
     job.pop("pausing", None)
     job.pop("waiting", None)
     job["state"] = "paused"
     return f"{job['key']} session {job.get('id')} is paused{said}"
+
+
+def park(job: dict) -> str | None:
+    """A story moved to the Parked column: its job is marked parked. Open to a job with a session,
+    at work, idle, gone or paused (tick then has it write its handoff and pauses it, and removes its
+    session). Says so on the console the first time, None when it was parked already."""
+    if job["state"] not in ("started", "idle", "lost", "paused"):
+        _not_for(job, "only a job with a session is parked")
+    if job.get("parked"):
+        return None
+    job["parked"] = True
+    return f"{job['key']} is parked"
+
+
+def unpark(job: dict):
+    """A story moved out of the Parked column: its job loses the mark, and the note that its session
+    could not be stopped to park it. None, as there is nothing to say."""
+    job.pop("parked", None)
+    job.pop("stuck", None)
+
+
+def revive(job: dict) -> str | None:
+    """A job that ended, whose story came back as parked: it has its session still, so it is
+    gone (lost) and parked, and a reply to it resumes that session. Only an ended job with a
+    session id."""
+    if job["state"] != "ended" or not job.get("id"):
+        _not_for(job, "only an ended job with a session is revived")
+    job["state"] = "lost"
+    job["parked"] = True
+    for stale in ("pausing", "waiting", "closing"):  # what it was doing when it ended
+        job.pop(stale, None)
+    return None
 
 
 def lose(job: dict):
@@ -441,10 +511,11 @@ def merges_drop(state: dict, master: str):
 def merge_offers(jobs: list, merges: dict, num, inflight=None) -> dict:
     """What each master's tile offers to merge: {master: {"ready": the sub-stories whose session is
     ready for review and not at work (idle or gone), "skipped": [{"key", "why"}] for the ready ones
-    at work, pausing or paused, "run": its merge run, or None}}, by the latest job on each tile,
-    keys in order (num). A master is listed when it has something ready or a run. The keys a run
-    is still merging aren't offered again. inflight: the keys in In flight at the last look; a
-    sub-story elsewhere (in Done, still finishing its turn) isn't offered. None counts every tile."""
+    at work, pausing, paused or parked, "run": its merge run, or None}}, by the latest job on each
+    tile, keys in order (num). A master is listed when it has something ready or a run. The keys a
+    run is still merging aren't offered again. inflight: the keys in In flight at the last look; a
+    parked sub-story is still named, as left out, and any other sub-story elsewhere (in Done, still
+    finishing its turn) isn't offered. None counts every tile."""
     latest = {j["key"]: j for j in jobs}  # the last job on each tile
     offers = {}
 
@@ -456,12 +527,14 @@ def merge_offers(jobs: list, merges: dict, num, inflight=None) -> dict:
     for key in sorted(latest, key=num):
         j = latest[key]
         master = j.get("master") or j.get("of")
-        if not master or not j.get("ready") or (inflight is not None and key not in inflight):
+        if not master or not j.get("ready") or (inflight is not None and key not in inflight and not j.get("parked")):
             continue
         run = merges.get(master)
         if run and run["state"] == "merging" and (key == run["current"] or key in run["left"]):
             continue
-        if j.get("pausing"):
+        if j.get("parked"):
+            offer(master)["skipped"].append({"key": key, "why": "parked"})
+        elif j.get("pausing"):
             offer(master)["skipped"].append({"key": key, "why": "pausing"})
         elif j["state"] == "started":
             offer(master)["skipped"].append({"key": key, "why": "at work"})
@@ -484,6 +557,11 @@ def view(job: dict) -> dict:
     for review with nothing to merge: job["empty"], set by pickup.summary). Each is one the
     server's guards allow (pickup.reply, pause, start_now, restart with nudge, requeue).
 
+    A parked job (job["parked"]) is shown the same, but takes only reply and close: never
+    continue, queue or startnow, and pause only as Pause now while it writes its handoff. It
+    takes rebase (Rebase and Resolve, pickup.resolve and the rebase route) while its session is
+    not at work, writing its handoff or told to merge (closing, or the tidy mark), as parked._held has it.
+
     Same in board.html: jobView, which the page falls back to for a server that sends no view.
     view_cases.json holds both to one table."""
     state = job["state"]
@@ -494,18 +572,25 @@ def view(job: dict) -> dict:
     else:
         label = SHOWN.get(state, "")
     actions = []
-    if state in TRACKED and not job.get("pausing"):
+    parked = job.get("parked")
+    if (state in TRACKED or (parked and state == "paused")) and not job.get("pausing"):
         actions.append("reply")
-    if state == "started":
-        actions.append("pause")
-    if state == "waiting":
-        actions.append("startnow")
-    if state in ("paused", "idle", "lost"):
-        actions.append("continue")
-    if state == "paused":
-        actions.append("queue")
-    if state == "failed":
-        actions.append("restart")
+    if parked:  # a parked story's card takes a message: no Pause, Continue or Queue; Pause now only while its handoff turn is going
+        if state == "started" and job.get("pausing"):
+            actions.append("pause")
+    else:
+        if state == "started":
+            actions.append("pause")
+        if state == "waiting":
+            actions.append("startnow")
+        if state in ("paused", "idle", "lost"):
+            actions.append("continue")
+        if state == "paused":
+            actions.append("queue")
+        if state == "failed":
+            actions.append("restart")
     if "reply" in actions and state != "started" and job.get("ready") and job.get("empty"):
         actions.append("close")
+    if parked and state != "started" and not job.get("pausing") and not job.get("closing") and not job.get("tidy"):
+        actions.append("rebase")
     return {"label": label, "actions": actions}

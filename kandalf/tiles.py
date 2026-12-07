@@ -9,8 +9,8 @@ holds both readers to the same cases (test_tiles.TileCases, test_page.js).
     parse(store, text)      every tile of a board file, as Tile
     model(md), base(md), is_task(md), due(md), tests(md), repos(md), sessions(md), ready(md), decision(md), options(md), opted_out(md)
                             what one attribute line of a tile says
-    is_pickup_column, is_decision_column
-                            whether a column's name says it is the pickup column or a decision column
+    is_pickup_column, is_decision_column, is_parked_column
+                            whether a column's name says it is the pickup column, a decision column or a parked column
     session(md)             the tile's session line, as SessionLine
     take, without, insert_after, with_session, with_status, with_decision, with_options, with_domain, with_key,
     with_tile, repointed    edits that return the board's text
@@ -37,6 +37,7 @@ ARCHIVE_LOG = stores.ARCHIVE_LOG  # the archive log's path in a store
 # of it, "In progrees"), Doing, WIP, Working, Underway, Ongoing, Active; never one that says "not".
 IN_FLIGHT_RE = re.compile(r"^(?!.*\bnot\b).*\b(?:in[\s_-]*flight|progre\w*|doing|wip|working|under[\s_-]*way|ongoing|active)\b", re.I)  # same in board.html (IN_FLIGHT_RE there)
 DONE_COL_RE = re.compile(r"^(?!.*\bnot\b).*\b(?:done|shipped|completed?|finished|closed|merged|released|deployed|delivered|resolved)\b", re.I)  # same in board.html (DONE_COL_RE there): Done, Shipped, Merged...; never "Not done"
+PARKED_COL_RE = re.compile(r"^(?!.*\bnot\b).*\b(?:parked|parking|on[\s_-]*hold|holding|held|shelved)\b", re.I)  # same in board.html (PARKED_COL_RE there): Parked, On hold, Shelved...; never "Not parked"
 # The columns that hold decisions to make: Decisions, Design decision, Decide; never "Not a decision".
 DECISION_COL_RE = re.compile(r"^(?!.*\bnot\b).*\b(?:decisions?|decide)\b", re.I)  # same in board.html (DECISION_COL_RE there)
 TILE_HEAD_RE = re.compile(r"^(?:P[1-4] )?(?:~\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?[hdw] )?(.*)$")  # priority and estimate before a title
@@ -383,6 +384,12 @@ def is_decision_column(name: str) -> bool:
     """Whether a column holds decisions to make (DECISION_COL_RE). board.html asks the same
     (isDecisionCol)."""
     return bool(DECISION_COL_RE.search(name))
+
+
+def is_parked_column(store, name: str) -> bool:
+    """Whether a column holds parked tiles: its name matches PARKED_COL_RE and it is neither the
+    pickup column nor a Done column. board.html asks the same (isParkedCol)."""
+    return bool(PARKED_COL_RE.search(name)) and not is_pickup_column(store, name) and not DONE_COL_RE.search(name)
 
 
 # ---------- the session line ----------
@@ -984,7 +991,8 @@ def repointed(store, text: str, absorbed, into: str, skip=()) -> str:
 class Snapshot:
     """The tiles of the build board, the plan board and the archive log, read once, with what
     the whole family answers: where a key's tile is, its masters, the nearest line of a kind up
-    its family. A key on two files is the first one's tile (build, plan, archive in that order).
+    its family, and which of the build board's tiles are in flight (in_flight) or parked
+    (parked). A key on two files is the first one's tile (build, plan, archive in that order).
     A ring of masters is broken the way board.html does: the first of them stands as the
     master and has none."""
 
@@ -1093,6 +1101,12 @@ class Snapshot:
         in the order blocking lists blockers. Same in board.html (`decisionsFor` there)."""
         found = (self.tile(b) for b in self._blockers_of(key))
         return [t for t in found if t and t.done and decision(t.text)]
+
+    def parked(self) -> list:
+        """The keyed tiles in the build board's parked columns (is_parked_column), in board
+        order: [{"key", "title", "text", "parent"}]."""
+        return [{"key": t.key, "title": t.title, "text": t.text, "parent": self._parent.get(t.key)}
+                for t in self.tiles(self.build) if t.key and is_parked_column(self.store, t.column)]
 
     def in_flight(self) -> list:
         """The keyed tiles in the build board's pickup column (is_pickup_column), for

@@ -14,7 +14,17 @@
     {"job": {"state": "paused"}, "label": "paused", "actions": ["continue", "queue"]},
     {"job": {"state": "waiting"}, "label": "", "actions": ["startnow"]},
     {"job": {"state": "failed"}, "label": "", "actions": ["restart"]},
-    {"job": {"state": "ended"}, "label": "", "actions": []}
+    {"job": {"state": "ended"}, "label": "", "actions": []},
+    {"job": {"state": "idle", "parked": true}, "label": "idle", "actions": ["reply", "rebase"]},
+    {"job": {"state": "lost", "parked": true}, "label": "gone", "actions": ["reply", "rebase"]},
+    {"job": {"state": "paused", "parked": true}, "label": "paused", "actions": ["reply", "rebase"]},
+    {"job": {"state": "started", "parked": true}, "label": "working", "actions": ["reply"]},
+    {"job": {"state": "started", "parked": true, "pausing": true}, "label": "pausing", "actions": ["pause"]},
+    {"job": {"state": "started", "parked": true, "closing": true}, "label": "working", "actions": ["reply"]},
+    {"job": {"state": "idle", "parked": true, "closing": true}, "label": "idle", "actions": ["reply"]},
+    {"job": {"state": "idle", "parked": true, "tidy": true}, "label": "idle", "actions": ["reply"]},
+    {"job": {"state": "paused", "parked": true, "tidy": true}, "label": "paused", "actions": ["reply"]},
+    {"job": {"state": "idle", "parked": true, "ready": "ok", "empty": true}, "label": "idle", "actions": ["reply", "close", "rebase"]}
   ],
   "drafts": [
     {"draft": {"state": "queued"}, "label": "queued to draft", "actions": ["stop"]},

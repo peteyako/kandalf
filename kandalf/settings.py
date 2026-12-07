@@ -54,6 +54,10 @@ EDITABLE = {
     "commitDelay": {"kind": "int", "min": 0, "section": "Git and commits", "label": "Commit delay (seconds)",
                     "help": "How long the board waits after the last change before committing everything changed "
                             "since as one commit."},
+    "parkedRebase": {"kind": "int", "min": 0, "section": "Git and commits",
+                     "label": "Rebase parked stories every (minutes, 0: only by button)",
+                     "help": "How often the board looks at the parked stories and rebases the ones whose branch is "
+                             "behind its trunk. A rebase that conflicts is left as it was."},
 }
 
 # What each fact in the panel's About this store means; they are set in board.json.
@@ -78,13 +82,14 @@ class SettingsError(Exception):
 def _effective(store) -> dict:
     return {"pickup": store.pickup, "agent": store.agent, "model": store.model, "permission": store.permission,
             "parallel": store.parallel, "sessions": store.sessions, "fullSuiteOnMerge": store.full_suite_on_merge,
-            "trunk": store.trunk, "worktree": store.worktree_pattern, "tidy": store.tidy, "push": store.push, "commitDelay": store.commit_delay()}
+            "trunk": store.trunk, "worktree": store.worktree_pattern, "tidy": store.tidy, "push": store.push, "commitDelay": store.commit_delay(),
+            "parkedRebase": store.parked_rebase}
 
 
 def _defaults(store) -> dict:
     return {"pickup": False, "agent": "claude", "model": agent.default_model(), "permission": "auto",
             "parallel": 1, "sessions": 2, "fullSuiteOnMerge": False, "trunk": stores.default_trunk(store.app),
-            "worktree": stores.WORKTREE, "tidy": True, "push": True, "commitDelay": 300}
+            "worktree": stores.WORKTREE, "tidy": True, "push": True, "commitDelay": 300, "parkedRebase": 10}
 
 
 def _read(store) -> dict:

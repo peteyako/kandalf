@@ -20,13 +20,14 @@ const page = new Function(
    let MODELS = ["opus", "sonnet"];
    const localStorage = null;  // the page's remembered settings: none here
    ${html.slice(start, end)}
-   return { cardMarkdown, movesWith, blockedBy, decisionLine, decisionOf, isDecisionCol, splitCard, sessionsOf, readyLine, inline, keyLinks, tileFacts, tileIndex, kidsOf, blocking, decisionsFor, blocksOf, inRing, optionsOf, draftOf, draftTag, optionRows, useText, faceBody, onlyOptionsDiffer, sectionIdMap, subTaskLines, pollsFor, blockerLines, blockerRowsHTML, answerKey, relatedTo, whereLabel, columnLayout, foldedTree, cardKey, sessionLine, storyParts, parse, modelOf, taskOf, dueOf, isTask, scrollPlaces, buildState, buildStats, withModel, withTask, withDue, taskBoxState, dialogPlain, baseOf, withBase, testsOf, withTests, inheritedTests, versionLabel, reposOf, withRepos, statusLine, readyLine, handoffLine, statusParts, statusToast, noteParts, pickupHintShows, readsAsBoard, pickupTag, wakeButton, queueButton, sessionState, wantsReply, canMessage, jobView, draftView, cardLook, replyHTML, mergeAllHTML, isPickupColumn, isDoneCol, settingsHTML, settingsChanges, modelField, domainOf, domainName, tileDomains, mapGraph, mapLayout, mapStats, mapHideDone, mapToggle, mapShiftClick, combineShown, combineBody, combineDeleteNote, combineTitleHTML, suggestionFor, enterCommits, switchFills, mapKeepShown, mapBoxed, mapRegionAt, mapFiling, mapFiledText, mapPending, mapWithPending, mapSpelt, mapUndoable, organizeReviewHTML, organizeSend, organizeChangedText, organizeFiledText, splitLabel, splitReviewHTML, splitSend, splitCreatedText, splitOffered, dueLook, dueTag, taskTag, cardPlain, dueSortKey: c => SORTS.due(c), DUE_SOON_DAYS, agentMark, columnKind, kindTaken, doubledKinds, boardNames, boardLabel, ownName, pickable, boardOrder, renamingNotice, renamingHTML, namesMoved,
+   return { cardMarkdown, movesWith, blockedBy, decisionLine, decisionOf, isDecisionCol, splitCard, sessionsOf, readyLine, inline, keyLinks, tileFacts, tileIndex, kidsOf, blocking, decisionsFor, blocksOf, inRing, optionsOf, draftOf, draftTag, optionRows, useText, faceBody, onlyOptionsDiffer, sectionIdMap, subTaskLines, pollsFor, blockerLines, blockerRowsHTML, answerKey, relatedTo, whereLabel, columnLayout, foldedTree, cardKey, sessionLine, storyParts, parse, modelOf, taskOf, dueOf, isTask, scrollPlaces, buildState, buildStats, withModel, withTask, withDue, taskBoxState, dialogPlain, baseOf, withBase, testsOf, withTests, inheritedTests, versionLabel, reposOf, withRepos, statusLine, readyLine, handoffLine, statusParts, statusToast, noteParts, pickupHintShows, readsAsBoard, pickupTag, sessionHTML, wakeButton, queueButton, sessionState, wantsReply, canMessage, jobView, draftView, cardLook, replyHTML, mergeAllHTML, isPickupColumn, serialize, isDoneCol, isParkedCol, parkedOnBuild, columnKindAttr, cardStance, STATS, parkedLine, dropAsksToMerge, squashWaits, parkedHTML, replyDrafts, withParkedColumn, settingsHTML, settingsChanges, modelField, domainOf, domainName, tileDomains, mapGraph, mapLayout, mapStats, mapHideDone, mapToggle, mapShiftClick, combineShown, combineBody, combineDeleteNote, combineTitleHTML, suggestionFor, enterCommits, switchFills, mapKeepShown, mapBoxed, mapRegionAt, mapFiling, mapFiledText, mapPending, mapWithPending, mapSpelt, mapUndoable, organizeReviewHTML, organizeSend, organizeChangedText, organizeFiledText, splitLabel, splitReviewHTML, splitSend, splitCreatedText, splitOffered, dueLook, dueTag, taskTag, cardPlain, dueSortKey: c => SORTS.due(c), DUE_SOON_DAYS, agentMark, columnKind, kindTaken, doubledKinds, boardNames, boardLabel, ownName, pickable, boardOrder, renamingNotice, renamingHTML, namesMoved,
             setNames: n => applyNames(n),
             setRepos: list => { STORE_REPOS = list; },
             setTrunk: name => { STORE_TRUNK = name; },
             setFullSuite: on => { STORE_FULL_SUITE = on; },
             setPickupColumn: name => { STORE_PICKUP_COLUMN = name; },
             setUnmerged: map => { unmerged = map; },
+            setParked: parked => { pickups.parked = parked; },
             setMerges: merges => { pickups.merges = merges; },
             setPickups: (jobs, blocked, enabled = true, drafts, draftsOff = null) => { pickups = { enabled, why: null, jobs, ...(blocked ? { blocked } : {}), ...(drafts ? { drafts, draftsOff } : {}) }; },
             cards: () => doc.sections.flatMap(s => s.cards.map(c => ({ column: s.name, card: c }))),
@@ -592,6 +593,67 @@ const BUILD_JOBS = [
   { key: "PLN-17", state: "idle" }, { key: "PLN-18", state: "started" }, { key: "PLN-21", state: "ended" },
   { key: "PLN-22", state: "idle", waiting: "question", ready: true }, { key: "PLN-23", state: "lost", ready: true },
 ];
+const PARKED_BOARD = `# Plans
+
+## In flight
+
+- [ ] PLN-30 **Finished in flight.**
+  **Ready for review:** all green.
+
+## Parked
+
+- [ ] PLN-31 **Finished and set aside.**
+  **Ready for review:** all green.
+- [x] A tile with no key.
+`;
+test("a ready tile in a Parked column of the Build board is parked, and the same tile in In flight is ready", () => {
+  page.open("build.md", PARKED_BOARD);
+  const flight = page.section("In flight"), parked = page.section("Parked");
+  assert.equal(page.buildState(flight.cards[0], flight), "ready");
+  assert.equal(page.buildState(parked.cards[0], parked), "parked");
+  assert.equal(page.buildState(parked.cards[1], parked), "");  // a tile with no key is no build
+  page.open("plan.md", PARKED_BOARD);  // on the Plan board a Parked column is an ordinary one
+  assert.equal(page.buildState(page.section("Parked").cards[0], page.section("Parked")), "ready");
+});
+
+test("the stats count a parked story as parked, and not as ready, in flight or done", () => {
+  page.open("build.md", PARKED_BOARD);
+  assert.deepEqual(page.buildStats(), { work: [], need: [], ready: ["PLN-30"], queued: [], paused: [], idle: [], unmerged: [], parked: ["PLN-31"] });
+  assert.ok(page.STATS.some(([state]) => state === "parked"));
+  page.open("plan.md", PARKED_BOARD);
+  assert.deepEqual(page.buildStats(), { work: [], need: [], ready: ["PLN-30", "PLN-31"], queued: [], paused: [], idle: [], unmerged: [], parked: [] });
+});
+
+test("a Parked column looks parked on the Build board alone, and its ready tiles have no ready outline but keep their note", () => {
+  page.open("build.md", PARKED_BOARD);
+  assert.deepEqual(["Parked", "In flight", "Done", "To do"].map(page.parkedOnBuild), [true, false, false, false]);
+  const stance = (name, ready = "all green") => page.cardStance(false, ready, name);
+  assert.deepEqual(stance("Parked"), { parked: true, noted: true, forReview: false });  // the note shows, the outline doesn't
+  assert.deepEqual(stance("In flight"), { parked: false, noted: true, forReview: true });
+  assert.deepEqual(stance("Parked", null), { parked: true, noted: false, forReview: false });
+  assert.deepEqual(page.cardStance(true, "all green", "Parked"), { parked: false, noted: false, forReview: false });  // a plain tile has none of them
+  page.open("plan.md", PARKED_BOARD);
+  assert.equal(page.parkedOnBuild("Parked"), false);
+  assert.deepEqual(stance("Parked"), { parked: false, noted: true, forReview: true });
+});
+
+test("a column's data-kind is parked for a Parked column of the Build board alone", () => {
+  page.open("build.md", PARKED_BOARD);
+  assert.deepEqual(["Parked", "On hold", "In flight", "In progress", "Shipped", "To do"].map(page.columnKindAttr), ["parked", "parked", "in-flight", "in-flight", "done", "to-do"]);
+  page.open("plan.md", PARKED_BOARD);
+  assert.deepEqual(["Parked", "On hold"].map(page.columnKindAttr), ["parked", "on-hold"]);  // the Plan board's is an ordinary column
+});
+
+test("a parked story is drawn as parked on the map, is not Next up, and stays when Hide done is on", () => {
+  const index = new Map([["A-1", mapTile("Held", { file: "build.md", column: "Parked" })], ["A-2", mapTile("Held on the Plan board", { file: "plan.md", column: "Parked" })],
+    ["A-3", mapTile("Shipped", { file: "build.md", column: "Done", done: true })]]);
+  const g = page.mapGraph(index, new Map(), []), n = k => g.nodes.get(k);
+  assert.deepEqual([n("A-1").where, n("A-1").state, n("A-1").next], ["parked", "parked", false]);
+  assert.deepEqual([n("A-2").where, n("A-2").state], ["backlog", ""]);
+  assert.deepEqual(page.mapStats(g).parked, ["A-1"]);
+  assert.deepEqual([...page.mapHideDone(g, new Set()).nodes.keys()], ["A-1", "A-2"]);
+});
+
 test("the stats strip counts each build once, by what it needs", () => {
   page.open("build.md", BUILDS);
   page.setPickups(BUILD_JOBS); page.setUnmerged({ "PLN-20": ["feat/pln-20"] });
@@ -603,6 +665,7 @@ test("the stats strip counts each build once, by what it needs", () => {
       queued: ["PLN-15"], paused: ["PLN-16"],
       idle: ["PLN-17"],                      // stopped without asking: a master waiting on its sub-stories, say
       unmerged: ["PLN-20"],
+      parked: [],                            // a board with no Parked column has none
     });
     const tile = key => page.section("In flight").cards.find(c => page.cardKey(c) === key);
     assert.equal(page.buildState(tile("PLN-19"), page.section("In flight")), "");
@@ -1045,6 +1108,7 @@ test("each column in tile_cases.json is In flight or Done as the case says", () 
     if ("inFlight" in c) assert.equal(page.isPickupColumn(c.name), c.inFlight, c.name);
     if ("done" in c) assert.equal(page.isDoneCol(c.name), c.done, c.name);
     if ("decision" in c) assert.equal(page.isDecisionCol(c.name), c.decision, c.name);
+    if ("parked" in c) assert.equal(page.isParkedCol(c.name), c.parked, c.name);
   }
   page.setPickupColumn("");
 });
@@ -2016,4 +2080,233 @@ test("the task box counts a sub-story's draft and says a waiting job is queued",
   assert.equal(s.disabled, true);
   assert.match(s.why, /PLN-71 has a draft/);
   assert.equal(page.taskBoxState("PLN-71", [{ key: "PLN-71", state: "waiting" }], [], null, {}).why, "PLN-71 is queued for a session: tick this once it leaves the queue.");
+});
+
+// ---------- a parked story's card ----------
+const PARKED_NOW = new Date(2026, 11, 6, 15, 0).getTime() / 1000;
+const parkedAt = new Date(2026, 11, 6, 14, 2).getTime() / 1000;
+const entry = over => ({ result: "current", why: null, files: [], behind: 0, trunk: "a1", tip: "b2", at: parkedAt, rebased: null, ...over });
+
+test("a parked line says the branch is on the tip of its trunk", () => {
+  assert.equal(page.parkedLine(null, entry(), "dev", PARKED_NOW), "on the tip of dev");
+});
+test("a parked line says when the server rebased the branch", () => {
+  assert.equal(page.parkedLine(null, entry({ rebased: parkedAt }), "dev", PARKED_NOW), "on the tip of dev, rebased Dec 6 14:02");
+  assert.equal(page.parkedLine(null, entry({ result: "rebased", rebased: parkedAt }), "dev", PARKED_NOW), "on the tip of dev, rebased Dec 6 14:02");
+});
+test("a parked line names the files a rebase conflicts in", () => {
+  assert.equal(page.parkedLine(null, entry({ result: "conflicts", files: ["kandalf/pickup.py", "README.md"] }), "dev", PARKED_NOW), "conflicts with dev: kandalf/pickup.py, README.md");
+});
+test("a parked line gives the reason a rebase failed", () => {
+  assert.equal(page.parkedLine(null, entry({ result: "failed", why: "git rebase timed out" }), "dev", PARKED_NOW), "not rebased: git rebase timed out");
+});
+test("a parked line gives the reason a rebase was skipped, with how far behind the branch is", () => {
+  assert.equal(page.parkedLine(null, entry({ result: "skipped", why: "uncommitted changes" }), "dev", PARKED_NOW), "not rebased: uncommitted changes");
+  assert.equal(page.parkedLine(null, entry({ result: "skipped", why: "uncommitted changes", behind: 3 }), "dev", PARKED_NOW), "3 behind dev · not rebased: uncommitted changes");
+});
+test("a parked line is empty before the server has looked", () => {
+  assert.equal(page.parkedLine(null, undefined, "dev", PARKED_NOW), "");
+});
+test("a parked line starts with the repo's name for a story in several repos", () => {
+  assert.equal(page.parkedLine("api", entry(), "dev", PARKED_NOW), "api: on the tip of dev");
+});
+
+const PARK_BOARD = `# Plans
+
+## In flight
+
+- [ ] PLN-1 **One.**
+  - Session: s1
+- [ ] PLN-2 **Two.**
+
+## Done
+
+- [x] PLN-3 **Three.**
+`;
+const parkedIn = (text, key = "PLN-1") => {
+  page.open("build.md", text);
+  return page.withParkedColumn(page.parse(text), key);
+};
+test("withParkedColumn makes a Parked column before Done when there is none, with the tile at its top", () => {
+  const board = parkedIn(PARK_BOARD);
+  assert.deepEqual(board.sections.map(s => s.name), ["In flight", "Parked", "Done"]);
+  assert.deepEqual(board.sections[1].cards.map(page.cardKey), ["PLN-1"]);
+  assert.deepEqual(board.sections[0].cards.map(page.cardKey), ["PLN-2"]);
+});
+test("withParkedColumn uses a column the board already has for parked tiles, and puts the tile at its top", () => {
+  const text = PARK_BOARD.replace("## Done", "## On hold\n\n- [ ] PLN-4 **Four.**\n\n## Done");
+  const board = parkedIn(text);
+  assert.deepEqual(board.sections.map(s => s.name), ["In flight", "On hold", "Done"]);
+  assert.deepEqual(board.sections[1].cards.map(page.cardKey), ["PLN-1", "PLN-4"]);
+});
+test("withParkedColumn puts Parked last on a board with no Done column", () => {
+  const board = parkedIn("# Plans\n\n## In flight\n\n- [ ] PLN-1 **One.**\n  - Session: s1\n");
+  assert.deepEqual(board.sections.map(s => s.name), ["In flight", "Parked"]);
+  assert.deepEqual(board.sections[1].cards.map(page.cardKey), ["PLN-1"]);
+});
+test("withParkedColumn leaves the board it was given as it was", () => {
+  page.open("build.md", PARK_BOARD);
+  const before = page.parse(PARK_BOARD);
+  const same = page.parse(PARK_BOARD);
+  page.withParkedColumn(before, "PLN-1");
+  assert.equal(JSON.stringify(before.sections.map(s => [s.name, s.cards.length])), JSON.stringify(same.sections.map(s => [s.name, s.cards.length])));
+});
+test("withParkedColumn gives a board that reads back the same through the page's serializer", () => {
+  const board = parkedIn(PARK_BOARD);
+  const text = page.serialize(board);
+  assert.match(text, /## Parked\n\n- \[ \] PLN-1 \*\*One\.\*\*\n {2}- Session: s1\n\n## Done/);
+  assert.equal(page.serialize(page.parse(text)), text);
+  assert.ok(page.readsAsBoard(text, page.parse(text)));
+});
+
+// ---------- a parked story's session block ----------
+const PARKED_TILE = "## In flight\n\n## Parked\n\n- [ ] PLN-1 **One.**\n  Claude session `s1`: `claude attach s1`.\n";
+const parkedBlock = (state, more = {}) => {
+  page.open("build.md", PARKED_TILE);
+  page.setPickups([{ key: "PLN-1", title: "One", state, id: "s1", parked: true, ...more }]);
+  return page.sessionHTML({ id: "s1", rest: "" }, "PLN-1");
+};
+test("a paused parked story's session block says its handoff is on the tile and its session was removed, with no Copy attach", () => {
+  const html = parkedBlock("paused", { retired: true });
+  assert.ok(html.includes("⏸ Parked: its handoff is on the tile and its session was removed. Merge or message it from here, or move it back to In flight to carry on."));
+  assert.ok(!html.includes("Copy attach"));
+});
+test("a parked story with a session keeps Copy attach", () => {
+  for (const state of ["started", "idle"]) assert.ok(parkedBlock(state).includes("Copy attach"), state);
+  assert.ok(!parkedBlock("started").includes("its session was removed"));
+});
+test("a parked job's note says its session was removed only once it has, and is being removed until then", () => {
+  const was = "⏸ Parked: its handoff is on the tile and its session was removed. Merge or message it from here, or move it back to In flight to carry on.";
+  const being = "⏸ Parked: its handoff is on the tile and its session is being removed. Merge or message it from here, or move it back to In flight to carry on.";
+  const block = retired => {
+    page.open("build.md", PARKED_TILE);
+    page.setPickups([{ key: "PLN-1", title: "One", state: "paused", id: "s1", parked: true, ...(retired ? { retired: true } : {}) }]);
+    return page.sessionHTML({ id: "s1", rest: "" }, "PLN-1");
+  };
+  assert.ok(block(true).includes(was));
+  assert.ok(block(false).includes(being) && !block(false).includes("was removed"));
+});
+test("a parked story whose session the board didn't start says it was left as it is, and keeps Copy attach", () => {
+  const html = parkedBlock("paused", { adopted: true });
+  assert.ok(html.includes("⏸ Parked: its session was left as it is. Merge or message it from here, or move it back to In flight to carry on."), html);
+  assert.ok(!html.includes("removed") && html.includes("Copy attach"));
+});
+test("a parked card whose handoff turn is still going draws Pause now", () => {
+  const html = parkedBlock("started", { pausing: true });
+  assert.ok(html.includes("Pause now"), html);
+});
+
+// ---------- a drop on Done asks to merge ----------
+const MERGE_JOB = over => ({ key: "PLN-1", title: "One", state: "idle", id: "s1", ready: true, ...over });
+const asks = (job, from, to, board = "build.md", enabled = true) => page.dropAsksToMerge(job, from, to, board, enabled, "PLN-1");
+test("a drop on Done asks to merge a parked paused story", () => {
+  assert.equal(asks(MERGE_JOB({ state: "paused", parked: true, ready: false }), "Parked", "Done"), true);
+});
+test("a drop on Done asks to merge an idle finished story from In flight", () => {
+  assert.equal(asks(MERGE_JOB(), "In flight", "Done"), true);
+});
+test("a drop on Done asks nothing of a story at work", () => {
+  assert.equal(asks(MERGE_JOB({ state: "started" }), "In flight", "Done"), false);
+});
+test("a drop on Done asks nothing of a story with nothing to merge", () => {
+  assert.equal(asks(MERGE_JOB({ empty: true }), "In flight", "Done"), false);
+});
+test("a drop on Done asks of a parked story that isn't ready whatever empty says, and of a ready one only when it has something to merge", () => {
+  assert.equal(asks(MERGE_JOB({ state: "paused", parked: true, ready: false, empty: true }), "Parked", "Done"), true);
+  assert.equal(asks(MERGE_JOB({ state: "paused", parked: true, ready: true, empty: true }), "Parked", "Done"), false);
+  assert.equal(asks(MERGE_JOB({ state: "paused", parked: true, ready: true }), "Parked", "Done"), true);
+});
+test("a drop on Done asks nothing of a tile with no job, or a job that isn't finished", () => {
+  assert.equal(asks(undefined, "In flight", "Done"), false);
+  assert.equal(asks(MERGE_JOB({ ready: false }), "In flight", "Done"), false);
+});
+test("a drop asks nothing on the Plan board, to another column, from To do or with pickup off", () => {
+  assert.equal(asks(MERGE_JOB(), "In flight", "Done", "plan.md"), false);
+  assert.equal(asks(MERGE_JOB(), "In flight", "Parked"), false);
+  assert.equal(asks(MERGE_JOB(), "To do", "Done"), false);
+  assert.equal(asks(MERGE_JOB(), "In flight", "Done", "build.md", false), false);
+});
+test("a drop asks only for the tile its job is for, not a sub-story taken along in it", () => {
+  const job = MERGE_JOB({ with: ["PLN-2"] });
+  assert.equal(page.dropAsksToMerge(job, "In flight", "Done", "build.md", true, "PLN-1"), true);
+  assert.equal(page.dropAsksToMerge(job, "In flight", "Done", "build.md", true, "PLN-2"), false);
+});
+test("a parked reply box holds Squash off until Merge is ticked", () => {
+  assert.equal(page.squashWaits({ parked: true }, []), true);
+  assert.equal(page.squashWaits({ parked: true }, ["squash"]), true);
+  assert.equal(page.squashWaits({ parked: true }, ["merge"]), false);
+  assert.equal(page.squashWaits({}, []), false);
+  page.open("build.md", PARKED_TILE);
+  const job = MERGE_JOB({ state: "paused", parked: true });
+  const box = steps => { page.replyDrafts["PLN-1"] = { text: "", steps }; return page.replyHTML(job, ""); };
+  const html = box([]);
+  assert.match(html, /data-step="squash" data-parked disabled/);
+  assert.ok(html.includes("A parked story is squashed when it is merged"));
+  assert.ok(!/data-step="merge"[^>]*disabled/.test(html));
+  const withMerge = box(["squash", "merge"]);  // Merge is in the draft: Squash is open and stays ticked
+  assert.match(withMerge, /data-step="squash" data-parked checked>/);
+  assert.ok(!/data-step="squash"[^>]*disabled/.test(withMerge));
+  assert.match(box(["squash"]), /data-step="squash" data-parked disabled>/);  // without Merge a stale Squash is dropped
+  delete page.replyDrafts["PLN-1"];
+});
+test("a reply box in a pickup column keeps Squash open", () => {
+  const html = page.replyHTML(MERGE_JOB(), "");
+  assert.ok(!/data-step="squash"[^>]*disabled/.test(html));
+});
+
+// ---------- a parked card's markup ----------
+const parkedCard = (over = {}, { board = "build.md", column = "Parked", enabled = true, parked = { "PLN-1": { api: entry({ result: "conflicts", files: ["a<b>.py"] }) } } } = {}) => {
+  page.open(board, `## In flight\n\n## ${column}\n\n- [ ] PLN-1 **One.**\n  Claude session \`s1\`: \`claude attach s1\`.\n`);
+  page.setPickups([{ key: "PLN-1", title: "One", state: "paused", id: "s1", parked: true, ...over }], undefined, enabled);
+  page.setParked(parked);
+  return page.sessionHTML({ id: "s1", rest: "" }, "PLN-1");
+};
+test("a Parked column on the Plan board shows no parked lines or buttons", () => {
+  const html = parkedCard({}, { board: "plan.md" });
+  assert.ok(!html.includes('class="parked"') && !html.includes("Rebase") && !html.includes("Resolve"));
+});
+test("a parked card with pickup off shows no parked lines or buttons", () => {
+  const html = parkedCard({}, { enabled: false });
+  assert.ok(!html.includes('class="parked"') && !html.includes("Rebase"));
+});
+test("parkedHTML draws a line and a Rebase button for each parked repo's entry", () => {
+  parkedCard();
+  const html = page.parkedHTML("PLN-1", { key: "PLN-1", state: "paused" });
+  assert.equal((html.match(/class="parked-line/g) || []).length, 1);
+  assert.equal((html.match(/data-act="rebase"/g) || []).length, 1);
+});
+test("a parked card shows its line and Rebase, and Resolve on a conflict only", () => {
+  const html = parkedCard();
+  assert.ok(html.includes("conflicts with") && html.includes("Rebase") && html.includes("Resolve"));
+  const calm = parkedCard({}, { parked: { "PLN-1": { api: entry() } } });
+  assert.ok(calm.includes("on the tip of") && calm.includes("Rebase") && !calm.includes("Resolve"));
+});
+test("a parked card's Rebase and Resolve are disabled while its session is at work", () => {
+  const html = parkedCard({ state: "started" });
+  assert.equal((html.match(/data-act="(rebase|resolve)"[^>]*disabled/g) || []).length, 2);
+  assert.equal((parkedCard().match(/data-act="(rebase|resolve)"[^>]*disabled/g) || []).length, 0);
+});
+test("a parked card's Rebase and Resolve go by the job's rebase action: off while it writes its handoff or merges", () => {
+  const off = html => (html.match(/data-act="(rebase|resolve)"[^>]*disabled/g) || []).length;
+  assert.equal(off(parkedCard({ state: "started", pausing: true })), 2);
+  assert.equal(off(parkedCard({ state: "idle", closing: true })), 2);
+  assert.equal(off(parkedCard({ state: "idle" })), 0);
+  assert.equal(off(parkedCard({ state: "lost", parked: false })), 0);  // not marked parked yet: the server's route takes it
+});
+test("a parked card escapes the file names in its line", () => {
+  const html = parkedCard();
+  assert.ok(html.includes("a&lt;b&gt;.py") && !html.includes("a<b>.py"));
+});
+test("a parked line says nothing for a result it doesn't know, and no null for a missing reason", () => {
+  assert.equal(page.parkedLine(null, entry({ result: "new-thing" }), "dev", PARKED_NOW), "");
+  assert.equal(page.parkedLine(null, entry({ result: "failed", why: null }), "dev", PARKED_NOW), "not rebased");
+});
+test("Park shows only on a finished story in flight that is not at work", () => {
+  const flight = job => {
+    page.open("build.md", "## In flight\n\n- [ ] PLN-1 **One.**\n  Claude session `s1`: `claude attach s1`.\n  Ready for review: yes.\n");
+    page.setPickups([{ key: "PLN-1", title: "One", id: "s1", ready: true, ...job }]);
+    return page.sessionHTML({ id: "s1", rest: "" }, "PLN-1");
+  };
+  assert.ok(flight({ state: "idle" }).includes('data-act="park"'));
+  assert.ok(!flight({ state: "started" }).includes('data-act="park"'));
 });

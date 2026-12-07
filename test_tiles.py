@@ -448,6 +448,14 @@ class SnapshotTests(unittest.TestCase):
                           ("PLN-82", "Kid of a master in flight", "PLN-83"), ("PLN-83", "Master", None)])
         self.assertIn("Tests: full", got[3]["text"])
 
+    def test_the_parked_tiles_are_the_keyed_ones_in_the_build_boards_parked_columns(self):
+        snap = tiles.Snapshot(self.store, {
+            "build.md": "## In flight\n\n- [ ] PLN-01 **Going.**\n\n## Parked\n\n- [ ] PLN-02 **Waiting.**\n- [ ] An unkeyed tile\n- [ ] PLN-03 **Kid.** Part of PLN-01.\n",
+            "plan.md": "## Parked\n\n- [ ] PLN-04 **Elsewhere.**\n"})
+        self.assertEqual([t["key"] for t in snap.parked()], ["PLN-02", "PLN-03"])
+        self.assertEqual(snap.parked()[1]["parent"], "PLN-01")
+        self.assertEqual([t["key"] for t in snap.in_flight()], ["PLN-01"])
+
     def test_a_tile_whose_master_is_in_the_archive_carries_the_masters_above_it_as_context(self):
         kid = self.snap.in_flight()[0]
         self.assertEqual(kid["of"], "PLN-41")
@@ -634,6 +642,8 @@ class TileCases(unittest.TestCase):
                     self.assertEqual(bool(tiles.DONE_COL_RE.search(case["name"])), case["done"])
                 if "decision" in case:
                     self.assertEqual(tiles.is_decision_column(case["name"]), case["decision"])
+                if "parked" in case:
+                    self.assertEqual(tiles.is_parked_column(self.store, case["name"]), case["parked"])
 
     def test_each_family_says_what_blocks_each_tile(self):
         for case in CASES["blocked"]:

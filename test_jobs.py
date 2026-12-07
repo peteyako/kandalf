@@ -41,14 +41,14 @@ class Ledger(unittest.TestCase):
         self.ledger.path.write_text(json.dumps(state), encoding="utf-8")
 
     def test_a_store_with_no_state_file_has_no_jobs_and_has_not_looked(self):
-        self.assertEqual(self.ledger.read(), {"inflight": None, "jobs": []})
+        self.assertEqual(self.ledger.read(), {"inflight": None, "jobs": [], "parked": {}, "rebasing": {}})
         self.assertFalse(self.ledger.path.exists())
 
     def test_a_change_is_saved_when_the_transaction_ends(self):
         with self.ledger.change() as state:
             state["inflight"] = ["PLN-01"]
             state["jobs"].append(job("PLN-01", "waiting"))
-        self.assertEqual(jobs.Ledger(self.store).read(), {"inflight": ["PLN-01"], "jobs": [job("PLN-01", "waiting")]})
+        self.assertEqual(jobs.Ledger(self.store).read(), {"inflight": ["PLN-01"], "jobs": [job("PLN-01", "waiting")], "parked": {}, "rebasing": {}})
 
     def test_a_transaction_that_raises_saves_nothing(self):
         with self.assertRaises(RuntimeError):
@@ -170,6 +170,38 @@ class Transitions(unittest.TestCase):
     def state(self, *js):
         return {"inflight": [], "jobs": list(js)}
 
+    def test_parking_marks_a_job_and_unparking_takes_the_mark_off(self):
+        for state in ("started", "idle", "lost", "paused"):
+            j = job("PLN-74", state, id="s1")
+            self.assertEqual(jobs.park(j), "PLN-74 is parked")
+            self.assertIs(j["parked"], True)
+            self.assertIsNone(jobs.park(j), state)
+            self.assertIsNone(jobs.unpark(j))
+            self.assertNotIn("parked", j)
+            self.assertIsNone(jobs.unpark(j))
+
+    def test_a_queued_job_cannot_be_parked(self):
+        for state in ("waiting", "failed", "ended"):
+            with self.assertRaises(ValueError, msg=state):
+                jobs.park(job("PLN-74", state))
+
+    def test_an_ended_job_with_a_session_is_revived_as_gone_and_parked(self):
+        j = job("PLN-74", "ended", id="s1")
+        jobs.revive(j)
+        self.assertEqual((j["state"], j["parked"]), ("lost", True))
+
+    def test_a_revived_job_that_was_pausing_can_be_replied_to(self):
+        j = job("PLN-74", "ended", id="s1", session="s1-full", started=0, pausing=True, waiting="question", closing=True)
+        jobs.revive(j)
+        self.assertEqual([k for k in ("pausing", "waiting", "closing") if k in j], [])
+        self.assertIn("reply", jobs.view(j)["actions"])
+
+    def test_a_job_that_never_had_a_session_is_not_revived(self):
+        with self.assertRaises(ValueError):
+            jobs.revive(job("PLN-74", "ended"))
+        with self.assertRaises(ValueError):
+            jobs.revive(job("PLN-74", "idle", id="s1"))
+
     def test_queue_puts_a_tile_that_arrived_at_the_back_waiting(self):
         state = self.state(job("PLN-01", "ended"))
         self.assertIsNone(jobs.queue(state, {"key": "PLN-02", "title": "Two", "model": "opus"}, 1000.7))
@@ -229,6 +261,18 @@ class Transitions(unittest.TestCase):
         idle = job("PLN-03", "idle", id="s3")
         self.assertEqual(jobs.begin(idle, {"state": "started", "id": "s3"}, 3000, "resumed"), 'PLN-03 "PLN-03" resumed: session s3 (kandalf attach s3)')
 
+    def test_a_new_session_clears_the_marks_of_the_one_before(self):
+        j = job("PLN-01", "paused", id="s1", parked=True, retired=True, adopted=True, unremoved="still listed",
+                tidy=True, tidy_in_done=True, tidy_said="kept")
+        jobs.begin(j, {"state": "started", "id": "s2"}, 3000)
+        self.assertEqual([k for k in ("retired", "adopted", "unremoved", "tidy", "tidy_in_done", "tidy_said") if k in j], [])
+        self.assertTrue(j["parked"])
+
+    def test_unparking_clears_the_mark_that_its_session_could_not_be_stopped(self):
+        j = job("PLN-01", "started", id="s1", parked=True, stuck=True)
+        jobs.unpark(j)
+        self.assertEqual([k for k in ("parked", "stuck") if k in j], [])
+
     def test_an_ended_job_is_never_begun_again(self):
         with self.assertRaises(ValueError):
             jobs.begin(job("PLN-01", "ended", id="s1"), {"state": "started", "id": "s2"}, 3000)
@@ -275,6 +319,18 @@ class Transitions(unittest.TestCase):
         self.assertFalse(jobs.pauses_on_leaving(job("PLN-01", "idle", id="s1", started=0), "busy", False, 1000))
         self.assertFalse(jobs.pauses_on_leaving({**at_work, "pausing": True}, "busy", False, 1000))
 
+    def test_a_just_parked_job_asks_for_a_handoff_only_while_its_session_can_give_one(self):
+        at_work, idle = job("PLN-01", "started", id="s1", started=0), job("PLN-01", "idle", id="s1", started=0)
+        self.assertTrue(jobs.parks_with_handoff(at_work, "busy", 1000))
+        self.assertTrue(jobs.parks_with_handoff(idle, "idle", 1000))
+        self.assertTrue(jobs.parks_with_handoff(at_work, None, jobs.SETTLE - 1))  # just started: not listed yet
+        self.assertFalse(jobs.parks_with_handoff(at_work, None, 1000))  # gone already
+        self.assertFalse(jobs.parks_with_handoff(idle, None, jobs.SETTLE - 1))
+        for flag in ("closing", "pausing"):
+            self.assertFalse(jobs.parks_with_handoff({**at_work, flag: True}, "busy", 1000), flag)
+        for other in ("lost", "paused", "waiting", "ended"):
+            self.assertFalse(jobs.parks_with_handoff(job("PLN-01", other, id="s1", started=0), "busy", 1000), other)
+
     def test_pausing_is_only_from_a_session_at_work(self):
         at_work = job("PLN-01", "started", id="s1")
         self.assertIsNone(jobs.pausing(at_work))
@@ -300,6 +356,17 @@ class Transitions(unittest.TestCase):
         for other in ("waiting", "idle", "lost", "ended", "failed"):
             with self.assertRaises(ValueError):
                 jobs.paused(job("PLN-01", other, id="s1"), "")
+
+    def test_a_parked_job_that_is_idle_or_gone_is_paused(self):
+        for resting in ("idle", "lost"):
+            j = job("PLN-01", resting, id="s1", parked=True, waiting="question")
+            jobs.paused(j, "")
+            self.assertEqual(j, job("PLN-01", "paused", id="s1", parked=True))
+
+    def test_a_new_session_clears_the_mark_that_the_old_one_was_removed(self):
+        j = job("PLN-01", "paused", id="s1", parked=True, retired=True)
+        jobs.begin(j, {"state": "started", "id": "s2"}, 5)
+        self.assertNotIn("retired", j)
 
     def test_lose_is_for_a_session_that_was_started(self):
         for tracked in jobs.TRACKED:
@@ -374,6 +441,7 @@ class View(unittest.TestCase):
             "restart": lambda st, f: pickup.restart(st, "PLN-01", sessions=f),
             "queue": lambda st, f: pickup.requeue(st, "PLN-01", sessions=f),
             "startnow": lambda st, f: pickup.start_now(st, "PLN-01", sessions=f),
+            "rebase": lambda st, f: pickup.resolve(st, "PLN-01", sessions=f) is None,  # Resolve: the route asks the same of the job
         }
         for act, run in tries.items():
             with tempfile.TemporaryDirectory() as tmp:
@@ -493,6 +561,19 @@ class MergeRuns(unittest.TestCase):
             "skipped": [{"key": "PLN-92", "why": "at work"}, {"key": "PLN-93", "why": "paused"}, {"key": "PLN-95", "why": "pausing"}],
             "run": None}})
 
+    def test_a_parked_sub_story_is_left_out_of_its_masters_merge_with_the_reason(self):
+        listed = [{"key": "PLN-90", "state": "idle", "ready": True, "master": "PLN-70"},
+                  {"key": "PLN-91", "state": "idle", "ready": True, "parked": True, "master": "PLN-70"},
+                  {"key": "PLN-92", "state": "paused", "ready": True, "parked": True, "master": "PLN-70"}]
+        self.assertEqual(jobs.merge_offers(listed, {}, self.num), {"PLN-70": {
+            "ready": ["PLN-90"], "skipped": [{"key": "PLN-91", "why": "parked"}, {"key": "PLN-92", "why": "parked"}], "run": None}})
+
+    def test_a_parked_sub_story_is_named_as_left_out_though_its_tile_is_not_in_flight(self):
+        listed = [{"key": "PLN-90", "state": "idle", "ready": True, "master": "PLN-70"},
+                  {"key": "PLN-91", "state": "idle", "ready": True, "parked": True, "master": "PLN-70"}]
+        self.assertEqual(jobs.merge_offers(listed, {}, self.num, inflight=["PLN-70", "PLN-90"]),
+                         {"PLN-70": {"ready": ["PLN-90"], "skipped": [{"key": "PLN-91", "why": "parked"}], "run": None}})
+
     def test_offers_count_only_sub_stories_whose_tiles_are_in_flight(self):
         listed = [{"key": "PLN-90", "state": "started", "ready": True, "master": "PLN-70"},  # just moved to Done, still finishing
                   {"key": "PLN-91", "state": "idle", "ready": True, "master": "PLN-70"}]
@@ -544,6 +625,13 @@ class OldFiles(unittest.TestCase):
                                   switch=lambda store, job, model: {"state": "failed"}, reroute=lambda store, job, names: {"state": "failed"})
         return pickup.tick(self.store, reader.Snapshot(self.store, files).in_flight(), sessions=nothing)
 
+    def test_a_ledger_from_before_parking_loads(self):
+        self.write({"inflight": ["PLN-01"], "jobs": [job("PLN-01", "idle", id="s1"), job("PLN-02", "paused", id="s2")]})
+        state = self.ledger.read()
+        self.assertEqual((state["parked"], state["rebasing"]), ({}, {}))
+        self.assertEqual([jobs.view(j) for j in state["jobs"]],
+                         [{"label": "idle", "actions": ["reply", "continue"]}, {"label": "paused", "actions": ["continue", "queue"]}])
+
     def test_merge_runs_from_before_runs_carried_on_load_and_tick(self):
         old = {"inflight": ["PLN-70", "PLN-91"], "jobs": [],
                "merges": {"PLN-70": {"state": "merging", "current": "PLN-91", "left": ["PLN-92"], "merged": [], "steps": []},
@@ -558,7 +646,7 @@ class OldFiles(unittest.TestCase):
     def test_a_job_with_no_model_loads_and_ticks(self):
         old = {"inflight": ["PLN-01"], "jobs": [job("PLN-01", "started", id="ab12cd34", at=1, started=1)]}
         self.write(old)
-        self.assertEqual(self.ledger.read(), old)
+        self.assertEqual(self.ledger.read(), {**old, "parked": {}, "rebasing": {}})
         state = self.tick("## In flight\n\n- [ ] PLN-01 **One.**\n", {"ab12cd34": "idle"})
         self.assertEqual(state["jobs"][0]["state"], "idle")
 
@@ -566,7 +654,7 @@ class OldFiles(unittest.TestCase):
         old = {"inflight": ["PLN-01"], "jobs": [job("PLN-01", "started", id="ab12cd34", model="opus", at=1, started=1,
                                                     branch="feat/pln-01", worktree="/somewhere/pln-01")]}
         self.write(old)
-        self.assertEqual(self.ledger.read(), old)
+        self.assertEqual(self.ledger.read(), {**old, "parked": {}, "rebasing": {}})
         state = self.tick("## In flight\n\n- [ ] PLN-01 **One.**\n", {"ab12cd34": "busy"})
         self.assertEqual((state["jobs"][0]["state"], state["jobs"][0]["worktree"]), ("started", "/somewhere/pln-01"))
         self.assertEqual(jobs.Ledger(self.store).latest("PLN-01", "branch", "worktree")["worktree"], "/somewhere/pln-01")
@@ -574,13 +662,13 @@ class OldFiles(unittest.TestCase):
     def test_a_session_closed_early_as_ended_loads_and_ticks(self):
         old = {"inflight": ["PLN-01"], "jobs": [job("PLN-01", "ended", id="ab12cd34", at=1, started=1)]}
         self.write(old)
-        self.assertEqual(self.ledger.read(), old)
+        self.assertEqual(self.ledger.read(), {**old, "parked": {}, "rebasing": {}})
         state = self.tick("## In flight\n\n- [ ] PLN-01 **One.**\n", {"ab12cd34": "idle"})
         self.assertEqual(state["jobs"][0]["state"], "idle")  # the first pickup's stopped session, noted as it is now
 
     def test_a_file_with_no_inflight_key_loads_as_not_yet_looked_and_ticks(self):
         self.write({"jobs": [job("PLN-01", "ended", id="s1")]})
-        self.assertEqual(self.ledger.read(), {"inflight": None, "jobs": [job("PLN-01", "ended", id="s1")]})
+        self.assertEqual(self.ledger.read(), {"inflight": None, "jobs": [job("PLN-01", "ended", id="s1")], "parked": {}, "rebasing": {}})
         state = self.tick("## In flight\n\n- [ ] PLN-02 **Two.**\n", {})
         self.assertEqual(state["inflight"], ["PLN-02"])  # the first look: what is in flight already is someone's
 

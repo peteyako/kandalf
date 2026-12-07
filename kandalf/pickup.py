@@ -424,6 +424,9 @@ PAUSE = """The Pause button on the Build board stopped your session to put {key}
 NUDGE = """You looked stuck, so the Continue button on the Build board stopped your session and started it again. Carry on with {key} from where you left off: check `git status` and the tile first, since you may have been stopped mid-step. If a command hung or you were waiting for an answer, don't wait again: take another way, or say on the tile's "Handoff:" line what you need. Keep the tile's "Handoff:" line current as before."""
 
 
+PARK = """The Build board parked {key}: its tile is in the Parked column, where the story waits unmerged until it is wanted. This session will be removed once it stops. A new session will take over later, perhaps weeks from now, with only the tile and this branch to go on, and the board keeps the branch rebased on its trunk meanwhile, so don't start anything new. Commit what is finished and safe to keep on this branch, then rewrite the tile's "Handoff:" line in full: what is done, what is left if anything, whether it is ready to merge, and what a merge needs to know. If you were waiting on an answer from the person, put the question in the handoff, as nobody will answer it here. Keep the tile's "Ready for review" line if it has one. Then stop."""
+
+
 def told_first(store, job, text):
     """What an existing session is told (text; None: RESUME, resume's default), after the line
     saying the boards were renamed when its job started before the store's move (renaming.told),
@@ -685,12 +688,13 @@ class Sessions:
     its worktrees), resume it, switch it to another model, reroute it onto other repos, stop
     it, list the sessions there are (sessions: {id: "busy", "idle" or "waiting"}, None when
     they can't be listed), ask why an idle one waits (why), its full id (full_id), the last
-    words on its screen (screen), retire it, announce a started one on its tile, and the time
+    words on its screen (screen), retire it (archiving), say whether it is known to be off the list after removing it (removed:
+    what a parked story's session gets), announce a started one on its tile, and the time
     (now). This one runs the agent (agent.py); the tests' Fake is the other. Any effect can be
     given in its place: serve's is Sessions(announce=note_session), which writes each session
     started into its tile. This one alone announces nothing."""
 
-    EFFECTS = ("start", "resume", "switch", "reroute", "stop", "sessions", "why", "full_id", "screen", "retire", "announce", "now")
+    EFFECTS = ("start", "resume", "switch", "reroute", "stop", "sessions", "why", "full_id", "screen", "retire", "removed", "announce", "now")
 
     def __init__(self, **effects):
         for name, effect in effects.items():
@@ -728,6 +732,9 @@ class Sessions:
     def retire(self, sid: str) -> bool:
         return retire(sid)
 
+    def removed(self, sid: str) -> bool:
+        return removed(sid)
+
     def announce(self, store, job):
         """Nothing: the server's adapter writes the session into its tile (serve.note_session)."""
 
@@ -762,6 +769,31 @@ def _report(store, job, line, sessions):
             log(f"{job['key']}: its session could not be written to the tile: {e}")
 
 
+def _revived(store, jobs, tile, at):
+    """Give a parked tile its job back: the latest ended one with a session id is revived as
+    gone (lost) and parked, and moved last; a tile with none but a session line that names a
+    branch and worktrees gets a job built from that line, marked "adopted": its session is not
+    one the board started, so parking never stops or removes it. Nothing for a tile with neither.
+    The line to say, or None."""
+    found = tile_cuts(store, tile["text"])
+    if found is None or not found[0]:
+        return None
+    key = tile["key"]
+    had = next((j for j in reversed(jobs) if j["key"] == key and j.get("id")), None)
+    if had is not None and had["state"] == "ended":
+        said = ledger.revive(had)
+        jobs.remove(had)
+        jobs.append(had)
+        return said or f"{key} is parked: its session {had['id']} is kept as gone"
+    cuts = [{"name": name, "worktree": str(path), "trunk": story_trunk(store, repo, None, tile["text"])}
+            for name, repo, path in found[1] if repo and path]
+    if not cuts:
+        return None
+    jobs.append({"key": key, "title": tile["title"], "id": reader.session(tile["text"]).id, "branch": found[0],
+                 "worktree": cuts[0]["worktree"], "repos": cuts, "state": "lost", "parked": True, "adopted": True, "at": int(at)})
+    return f"{key} is parked: its session, which the board didn't start, is left as it is"
+
+
 def _begin(store, job, sessions, at):
     """Start a waiting job. One that was paused and came back to In flight (again: "paused")
     is taken over by a new session from its handoff."""
@@ -770,13 +802,24 @@ def _begin(store, job, sessions, at):
     _report(store, job, ledger.begin(job, launched, at, "taken over from its handoff by a new session" if again else "picked up"), sessions)
 
 
-def tick(store, tiles, *, sessions: Sessions = SESSIONS, snap=None) -> dict:
+def tick(store, tiles, *, parked=(), sessions: Sessions = SESSIONS, snap=None) -> dict:
     """One look at the board. tiles: the In flight tiles now. Queues the ones that arrived (a
     paused one, to be taken over from its handoff), drops a waiting one that left again or
     became blocked (a paused one goes back to paused), pauses a session at work whose tile left In flight, as
     the Pause button does (not one told to merge, which moves its own tile to Done), notes each session as at work, idle or lost, moves a
     session whose tile changed model onto that model or repos onto those repos, and starts the oldest waiting job if
-    no session is at work, and moves each master's merge run on (_advance_merges). sessions: what it does to them
+    no session is at work, and moves each master's merge run on (_advance_merges). parked: the tiles in the Parked
+    columns now (tiles.Snapshot.parked). A story there keeps its job, marked parked: a session at work or idle is stopped and
+    resumed once, told to write its handoff (PARK), and once it stops the story is paused and its session removed
+    (retire, once, marked "retired"); one that is gone is paused at once, and one told to merge is left to finish.
+    A session a reply started on a parked story that stops is paused and removed the same way, unless it waits for the
+    person (a question, an error), when it stays idle. No session is ever started for a parked tile, and a parked job
+    holds no slot. A parked tile whose job ended gets it back, gone (lost) and paused at once (and its session removed, unless
+    another job has that id), so a reply takes it over; one that has none but names a session and worktree on its tile gets
+    one the same way, marked "adopted", whose session the board didn't start and never stops or removes. A tile that opts
+    out of pickup (No pickup, a task) gets no job in Parked, and its session is left alone. The mark goes
+    when the tile is back in In flight or has left Parked. No session is started or resumed in a
+    story's worktrees while its branch is being rebased (ledger.rebasing): that waits for a later look. sessions: what it does to them
     (Sessions; the server's announces each start on its tile). snap: the tiles.Snapshot the tiles came from, which
     says whether a merged sub-story reached Done (read from disk when a run needs it and none is given).
     Returns the state."""
@@ -815,6 +858,10 @@ def tick(store, tiles, *, sessions: Sessions = SESSIONS, snap=None) -> dict:
         if state["inflight"] is None:  # the first look: what is in flight already is someone's
             state["inflight"] = keys
             return state
+        parked_keys = {t["key"] for t in parked}
+        for j in jobs:  # a tile back in In flight, or out of Parked, takes the mark off its job (and the note it couldn't be parked)
+            if (j.get("parked") or j.get("stuck")) and (j["key"] in by_key or j["key"] not in parked_keys):
+                ledger.unpark(j)
         state["inflight"] = [k for k in state["inflight"] if k not in freed]
         # One tile, one session: a tile that already has a session (at work, idle or lost) or
         # a place in the queue isn't picked up again (jobs.queue), however it came to look newly arrived.
@@ -836,8 +883,18 @@ def tick(store, tiles, *, sessions: Sessions = SESSIONS, snap=None) -> dict:
         for j in [j for j in jobs if j["state"] == "waiting" and j["key"] in tasks]:
             ledger.unqueue(state, j)
         state["inflight"] = keys
+        # A parked tile whose story has a session on it and no job: its session is kept as gone. One that
+        # opts out of pickup (No pickup, a task) gets no job, and its session is left alone.
+        around = {**{t["key"]: t for t in parked}, **by_key}
+        for t in parked:
+            if t["key"] not in by_key and not any(j["key"] == t["key"] and j["state"] in KEPT for j in jobs):
+                if not (reader.opted_out(family_text(around, t["key"])) or is_task(around, t["key"])):
+                    _say(_revived(store, jobs, t, now()))
         waiting = [j for j in jobs if j["state"] == "waiting"]
         latest = {j["key"]: j for j in jobs}
+        for j in jobs:  # a paused story whose tile was parked is marked parked, once it is paused
+            if j["state"] == "paused" and j["key"] in parked_keys and j["key"] not in by_key and latest[j["key"]] is j:
+                _say(ledger.park(j))
         texts = {t["key"]: t["text"] for t in tiles}
         for j in jobs:  # a tile whose session wrote "Ready for review" on it
             if j["state"] in TRACKED and j["key"] in texts:
@@ -857,25 +914,48 @@ def tick(store, tiles, *, sessions: Sessions = SESSIONS, snap=None) -> dict:
             if there is not None:
                 for j in tracked:
                     seen, here = there.get(j.get("id")), j["key"] in by_key
-                    if ledger.pauses_on_leaving(j, seen, here, now()):
+                    if j["key"] in parked_keys and not here:
+                        fresh = not j.get("parked")
+                        if fresh and ledger.parks_with_handoff(j, seen, now()):
+                            if ledger.rebasing(state, j["key"]):  # no session is resumed there now: parked at a later look
+                                continue
+                            said = ledger.park(j)  # idle or gone ones need the mark to be paused at once
+                            if _pause(store, j, sessions, now(), "its tile was parked", PARK, say=not j.get("stuck")):
+                                j.pop("stuck", None)
+                                _say(said)
+                            else:
+                                ledger.unpark(j)  # it couldn't be stopped: tried again at the next look
+                                j["stuck"] = True
+                            continue
+                        _say(ledger.park(j))
+                        here = True
+                        said = ledger.saw(j, seen, here, now(), sessions.why)
+                        _say(said)
+                        if j["state"] in ("idle", "lost") and not j.get("waiting") and (seen is not None or j["state"] == "lost"):
+                            _say(ledger.paused(j, ": its tile is parked, and its session is left as it is" if j.get("adopted")
+                                               else ": its tile is parked, so its handoff is on the tile"))
+                        continue
+                    elif ledger.pauses_on_leaving(j, seen, here, now()):
                         _pause(store, j, sessions, now(), "its tile left In flight")  # as the Pause button does
                         continue
                     _say(ledger.saw(j, seen, here, now(), sessions.why))
                 for j in [*tracked, *waiting]:
-                    if j["key"] in by_key and j["state"] in ("waiting", *TRACKED) and not j.get("pausing"):
+                    if j["key"] in by_key and j["state"] in ("waiting", *TRACKED) and not j.get("pausing") and not ledger.rebasing(state, j["key"]):
                         text, was = family_text(by_key, j["key"]), j.get("model")
                         names = reader.repos(text)
                         # a session that is moved onto other repos is restarted once, on the new model too
                         _remodel(store, j, model_for(store, text), sessions, now(), defer=_moves(store, j, names))
                         _rerepo(store, j, names, sessions, now(), was)
-                live = [j for j in tracked if j["state"] == "started"]
+                live = [j for j in tracked if j["state"] == "started" and not j.get("parked") and j["key"] not in parked_keys]  # a parked story at work holds no slot
                 # In turn: a tile on its own starts while fewer sessions than the store's "parallel"
                 # (default 1) are at work, a master's sub-story while fewer than its limit are. A start that fails lets the next one go.
-                while waiting and len(live) < waiting[0].get("limit", store.parallel):
-                    job = waiting.pop(0)
+                # One whose branch is being rebased keeps its place and starts at a later look.
+                turn = [j for j in waiting if not ledger.rebasing(state, j["key"])]
+                while turn and len(live) < turn[0].get("limit", store.parallel):
+                    job = turn.pop(0)
                     _begin(store, job, sessions, now())
                     live += [job] if job["state"] == "started" else []
-                for j in waiting:
+                for j in turn:
                     if j.get("behind") != live[0]["key"]:
                         j["behind"] = live[0]["key"]
                         log(f"{j['key']} \"{j['title']}\" queued behind {j['behind']}")
@@ -887,6 +967,23 @@ def tick(store, tiles, *, sessions: Sessions = SESSIONS, snap=None) -> dict:
                     j.pop("want", None)
                 else:
                     j["want"] = names
+        for j in jobs:  # a parked story at rest is paused with its handoff and has no session: remove it, if the board started it
+            if (j["state"] == "paused" and j.get("parked") and not j.get("retired") and not j.get("adopted") and j["key"] in parked_keys
+                    and latest[j["key"]] is j and j.get("id")):
+                other = next((o for o in jobs if o["state"] in KEPT and o["key"] != j["key"] and o.get("id") == j["id"]), None)
+                try:
+                    if other is not None:
+                        gone, why = False, f"{other['key']} has that session too"
+                    else:
+                        gone, why = sessions.removed(j["id"]), "it is still on the agent's list, or the list can't be read"
+                except (OSError, subprocess.SubprocessError) as e:
+                    gone, why = False, str(e)
+                if gone:
+                    j["retired"] = True
+                    j.pop("unremoved", None)
+                elif j.get("unremoved") != why:  # said once, until the reason changes
+                    j["unremoved"] = why
+                    log(f"{j['key']} session {j['id']} could not be removed, tried again at the next look: {why}")
         _advance_merges(store, state, by_key, sessions, snap)
         return state
 
@@ -955,11 +1052,29 @@ def _rerepo(store, job, names, sessions, at, model_was=None):
         log(f"{job['key']} session {job.get('id')} could not be moved to {', '.join(names or ['the main repo'])}: {moved.get('error')}. Continue it from its tile")
 
 
+def rebasing_why(state, key: str):
+    """Why nothing may start or resume the story's session now, when its branch is being rebased
+    (ledger.rebasing); else None. state: the ledger's."""
+    if ledger.rebasing(state, key):
+        return f"{key}'s branch is being rebased: try again in a moment"
+    return None
+
+
+def _being_rebased(state, key: str) -> bool:
+    """Whether the story's branch is being rebased (ledger.rebasing), said on the console when it is:
+    a button that would start or resume its session is refused until the rebase is done."""
+    why = rebasing_why(state, key)
+    if why:
+        log(why)
+    return bool(why)
+
+
 def start_now(store, key: str, *, sessions: Sessions = SESSIONS) -> bool:
-    """Start a waiting job although a session is at work: the page asked, and was told yes."""
+    """Start a waiting job although a session is at work: the page asked, and was told yes. Not a
+    parked one: its tile is in Parked; nor one whose branch is being rebased (said on the console)."""
     with ledger.Ledger(store).change() as state:
-        job = next((j for j in state["jobs"] if j["key"] == key and j["state"] == "waiting"), None)
-        if job is None:
+        job = next((j for j in state["jobs"] if j["key"] == key and j["state"] == "waiting" and not j.get("parked")), None)
+        if job is None or _being_rebased(state, key):
             return False
         _begin(store, job, sessions, sessions.now())
         return True
@@ -972,10 +1087,10 @@ def pause(store, key: str, *, sessions: Sessions = SESSIONS) -> bool:
     (restart, nudge) has a new session take over from the tile. One that can't be resumed for
     the handoff is paused at once, with the Handoff line the tile has; Pause again while it
     writes the handoff (Pause now) stops it there. False when the tile has no session at work,
-    or it couldn't be stopped."""
+    or it couldn't be stopped. Not a parked story (its tile is in Parked, where tick pauses it with PARK) unless its handoff turn is going: Pause now stops it there."""
     with ledger.Ledger(store).change() as state:
         job = next((j for j in reversed(state["jobs"]) if j["key"] == key), None)
-        if job is None or job["state"] != "started" or not job.get("id"):
+        if job is None or job["state"] != "started" or not job.get("id") or (job.get("parked") and not job.get("pausing")):
             return False
         if job.get("pausing"):  # it hangs on its handoff: Pause now stops it, with the Handoff line the tile has
             try:
@@ -999,24 +1114,26 @@ def requeue(store, key: str, *, sessions: Sessions = SESSIONS) -> bool:
     with ledger.Ledger(store).change() as state:
         jobs = state["jobs"]
         job = next((j for j in reversed(jobs) if j["key"] == key), None)
-        if job is None or job["state"] != "paused":
+        if job is None or job["state"] != "paused" or job.get("parked"):
             return False
         log(ledger.requeue(state, job, sessions.now()))
         return True
 
 
-def _pause(store, job, sessions, at, why: str) -> bool:
-    """Stop the job's session, at work, and resume it once told to write its handoff and stop
-    (PAUSE): it is "pausing" until jobs.saw sees it stop. Paused at once when it can't be
-    resumed. False when it couldn't be stopped. why: what paused it, for the console."""
+def _pause(store, job, sessions, at, why: str, prompt: str = PAUSE, say: bool = True) -> bool:
+    """Stop the job's session, at work or idle, and resume it once told to write its handoff and
+    stop (prompt: PAUSE, or PARK for a story whose tile was parked): it is "pausing" until
+    jobs.saw sees it stop. Paused at once when it can't be resumed. False when it couldn't be
+    stopped. why: what paused it, for the console. say: whether to log that it couldn't be stopped."""
     key = job["key"]
     try:
         sessions.stop(job["id"])
     except (OSError, subprocess.SubprocessError) as e:
-        log(f"{key} session {job['id']} could not be stopped to pause it ({why}): {e}")
+        if say:
+            log(f"{key} session {job['id']} could not be stopped to pause it ({why}): {e}")
         return False
     job.pop("waiting", None)
-    told = sessions.resume(store, job, told_first(store, job, PAUSE.format(key=key))) if job.get("session") else {"state": "failed"}
+    told = sessions.resume(store, job, told_first(store, job, prompt.format(key=key))) if job.get("session") else {"state": "failed"}
     if told["state"] == "started":
         _report(store, job, ledger.begin(job, told, at, f"paused ({why}): told to write its handoff and stop"), sessions)
         ledger.pausing(job)
@@ -1051,7 +1168,7 @@ def still_to_merge(store, job, snap):
 
 CLOSES = ("""Then, if nothing on the story is outstanding (every sub-task is ticked and every step above went through), close it: """
           """move the tile to the top of Done (the board's column for finished stories), with whatever the header of the Build board asks of """
-          """a closed story. If anything is outstanding, leave the tile in In flight and say what on its "Handoff:" line. Then stop.""")
+          """a closed story. If anything is outstanding, leave the tile where it is and say what on its "Handoff:" line. Then stop.""")
 
 
 def nothing_to_merge(store, job) -> bool:
@@ -1140,6 +1257,10 @@ def reply_text(store, job, text: str, actions=(), interrupted: bool = False, sna
                      f"{master}'s sub-stories to merge, and {', '.join(left)} {'is' if len(left) == 1 else 'are'} still to.")
         if "suite" in steps:
             order.insert(order.index("merge") + 1, "suite")
+    if "merge" in actions:
+        if job.get("rebased"):
+            waits += (f"\n\nThe board rebased this branch onto {trunk} while it was parked, after its gates ran: "
+                      f"run the tests for what {key} changes before you fast-forward {trunk}.")
     listed = "\n".join(f"{n}. {steps[s]}" for n, s in enumerate(order, 1))
     first = "First do what they wrote above. Then do these" if text else "They ask you to do these"
     if "merge" in actions:
@@ -1156,10 +1277,12 @@ def reply(store, key: str, text: str, actions=(), *, sessions: Sessions = SESSIO
     (squash, merge, push), into the same conversation (reply_text), Claude or Copilot alike. A
     session at work is interrupted: stopped mid-step, and told to act on it and carry on. An
     idle one is stopped first, as Continue does, and a gone one is resumed. Not for a paused or
-    pausing story, which has Continue. None when it was sent; otherwise why not. The job is as it was, but
+    pausing story, which has Continue; but a paused story that is parked (its tile is in Parked) is taken
+    over by a new session, given the reply. None when it was sent; otherwise why not. The job is as it was, but
     for a session that was stopped and then neither resumed nor taken over: that one is gone (lost).
     A session whose conversation is gone, or won't resume, is taken over by a new session in its
-    worktree (start, again), given the reply after its take-over prompt.
+    worktree (start, again), given the reply after its take-over prompt. Refused while the story's
+    branch is being rebased (ledger.rebasing), as no session may start there then.
     snap: the tiles.Snapshot of the board's files, which says whether a sub-story's merge is its
     master's last, and what the "Tests:" lines say (reply_text)."""
     text, actions = (text or "").strip(), list(actions or [])
@@ -1172,14 +1295,20 @@ def reply(store, key: str, text: str, actions=(), *, sessions: Sessions = SESSIO
         job = next((j for j in reversed(state["jobs"]) if j["key"] == key), None)
         if job is None or not job.get("id"):
             return f"{key} has no session to reply to"
+        why = rebasing_why(state, key)
+        if why:
+            return why
         if job.get("pausing"):
             return f"{key}'s session is pausing, writing its handoff: Continue once it is paused"
-        if job["state"] not in ("started", "idle", "lost"):
+        if job.get("parked") and "squash" in actions and "merge" not in actions:
+            return f"{key} is parked: it is squashed when it is merged, so tick Merge too"
+        parked_aside = job["state"] == "paused" and job.get("parked")  # a paused story is parked: a new session takes it over
+        if job["state"] not in ("started", "idle", "lost") and not parked_aside:
             return f"{key}'s session is {job['state']}: there is no conversation waiting for a reply"
         interrupted = job["state"] == "started"  # at work: stopped mid-step to take the message
-        if not job.get("session"):  # started before the board kept the full id
+        if not job.get("session") and not parked_aside:  # started before the board kept the full id
             job["session"] = sessions.full_id(job["id"])
-        if not job.get("session"):
+        if not job.get("session") and not parked_aside:
             return f"{key}'s conversation can't be found"
         if job["state"] in ("started", "idle"):
             try:
@@ -1187,21 +1316,64 @@ def reply(store, key: str, text: str, actions=(), *, sessions: Sessions = SESSIO
             except (OSError, subprocess.SubprocessError) as e:
                 return f"its session couldn't be stopped to take the reply: {e}"
         said = told_first(store, job, reply_text(store, job, text, actions, interrupted, snap))
-        told, how = sessions.resume(store, job, said), "given your reply"
+        if parked_aside:  # it left a handoff: its old conversation isn't resumed
+            told, how = {"state": "failed", "error": "it was paused"}, "given your reply"
+        else:
+            told, how = sessions.resume(store, job, said), "given your reply"
         if told["state"] != "started":  # its conversation is gone, or won't resume: a new session takes over, given the reply
             taken = sessions.start(store, job, True, said)
             if taken["state"] != "started":
                 why = taken.get("error") or told.get("error") or "the conversation couldn't be resumed"
                 if job["state"] in ("started", "idle"):  # it was stopped to take the reply: it is gone now
                     ledger.lose(job)
-                    return f"not sent: {why}. Its session was stopped to take the reply; Continue on its tile resumes it"
+                    back = "a reply from its card tries again" if job.get("parked") else "Continue on its tile resumes it"  # a parked card has no Continue
+                    return f"not sent: {why}. Its session was stopped to take the reply; {back}"
                 return f"not sent: {why}"
             told, how = taken, f"taken over by a new session ({told.get('error') or 'its conversation could not be resumed'}) to take your reply"
         line = ledger.begin(job, told, sessions.now(), how + (f" ({', '.join(s for s in ACTIONS if s in actions)})" if actions else ""))
         job.pop("waiting", None)
+        if "merge" in actions:
+            job["tidy"] = True  # tidy_merged tidies the story once its tile is in Done
         ledger.close(job, ("merge" in actions or CLOSE in actions) and not interrupted)  # it may move its own tile to Done: tick leaves it to finish
         _report(store, job, line, sessions)
         return None
+
+
+def rebase_refused(job):
+    """Why a parked job's Rebase and Resolve are refused, or None: its view has no rebase
+    (ledger.view), as its session is at work, writing its handoff or told to merge (closing, or the tidy mark)."""
+    if job.get("parked") and "rebase" not in ledger.view(job)["actions"]:
+        return f"{job['key']}'s session is at work: wait for it to stop"
+    return None
+
+
+def resolve(store, key: str, *, sessions: Sessions = SESSIONS, snap=None):
+    """The Resolve button on a parked story whose rebase met conflicts: its session is sent in to
+    rebase the branch onto its trunk and settle them, and told not to merge or push (reply).
+    None when sent, else why not; a story whose job isn't parked is refused, and so is one whose
+    session is at work, writing its handoff or told to merge (rebase_refused)."""
+    state = ledger.Ledger(store).read()
+    job = next((j for j in reversed(state["jobs"]) if j["key"] == key), None)
+    if not job or not job.get("parked"):
+        return f"{key} isn't parked"
+    why = rebase_refused(job)
+    if why:
+        return why
+    held = state.get("parked", {}).get(key) or {}
+    main = store.main_repo
+    cuts = _cuts_of(store, job) or [{"name": main.name if main else "", "trunk": store.trunk}]  # a job kept without worktrees
+    clashing = [c for c in cuts if held.get(c["name"], {}).get("result") == "conflicts"] or cuts
+    parts = []
+    for c in clashing:
+        files = ", ".join(held.get(c["name"], {}).get("files") or []) or "the files git names"
+        trunk = c.get("trunk") or store.trunk
+        parts.append(f"{c['name']}: onto {trunk}, conflicts in {files}" if len(cuts) > 1 else (trunk, files))
+    if len(cuts) > 1:
+        text = "Rebase the branch onto its trunk and resolve the conflicts, in each repo (" + "; ".join(parts) + ")."
+    else:
+        text = f"Rebase the branch onto {parts[0][0]} and resolve the conflicts ({parts[0][1]})."
+    text += f" Run the tests for what {key} changes, bring the tile's Ready for review line up to date, and stop: do not merge or push."
+    return reply(store, key, text, sessions=sessions, snap=snap)
 
 
 # ---------- merging a master's finished sub-stories ----------
@@ -1346,10 +1518,13 @@ def restart(store, key: str, *, sessions: Sessions = SESSIONS, nudge=False) -> b
     nudge: the Continue button, for a session that looks stuck. A session still there, at work
     or idle, is stopped first, and the resumed one is told to carry on (NUDGE); False when
     the tile has no session the board started, or it couldn't be stopped. On a paused story
-    (pause) a new session takes over from its handoff."""
+    (pause) a new session takes over from its handoff. False for a parked story (its tile is in
+    Parked): it takes only a reply; and while the story's branch is being rebased (said on the console)."""
     with ledger.Ledger(store).change() as state:
         job = next((j for j in reversed(state["jobs"]) if j["key"] == key), None)
-        if job is None or job["state"] not in (("started", "paused", *STOPPED) if nudge else STOPPED) or job.get("pausing"):
+        if job is None or job["state"] not in (("started", "paused", *STOPPED) if nudge else STOPPED) or job.get("pausing") or job.get("parked"):
+            return False
+        if _being_rebased(state, key):
             return False
         paused = job["state"] == "paused"  # it left a handoff: a new session takes over, the old conversation isn't resumed
         stuck = nudge and job["state"] in ("started", "idle")  # stopped here to wake it: told it looked stuck
@@ -1388,6 +1563,21 @@ def restart(store, key: str, *, sessions: Sessions = SESSIONS, nudge=False) -> b
 
 
 # ---------- tidying up after an archived story ----------
+def removed(session: str) -> bool:
+    """True when the session is known to be off the agent's list: it wasn't on it (the list was
+    read), or it was stopped and removed now and the list no longer shows it. False when the list
+    can't be read, or the session is still on it."""
+    there = agent.known()
+    if there is None:
+        return False
+    if session not in there:
+        return True
+    agent.stop(session)
+    agent.remove(session)
+    after = agent.known()
+    return after is not None and session not in after
+
+
 def retire(session: str) -> bool:
     """Stop a background session and take it off the list (`claude stop`, `claude rm`).
     True when it was there and is gone now."""
@@ -1503,6 +1693,244 @@ def tidy(store, tile_text: str, *, merged, job=None, sessions: Sessions = SESSIO
             done.append(f"deleted branch {name}{at} (was {tip})" if cut.returncode == 0
                         else f"kept branch {name}{at}: {cut.stderr.strip() or 'git branch -D failed'}")
     return done
+
+
+REMOTE_RETRY = 600  # seconds between tries to delete a merged story's branch on its remote
+PUSH_TIMEOUT = 20  # seconds a delete on the remote may take: it runs on the watch thread
+
+
+def _push_delete(repo_path: Path, remote: str, branch: str, sha: str, timeout: int = PUSH_TIMEOUT) -> tuple:
+    """(gone, line): delete branch on remote only if it is still at sha (git push
+    --force-with-lease=refs/heads/<branch>:<sha> <remote> :refs/heads/<branch>), naming that one branch only. It never
+    asks for a password: no stdin, no terminal (a session of its own), no git prompt, and ssh in batch mode
+    unless the person set their own ssh command (GIT_SSH_COMMAND, GIT_SSH, core.sshCommand). It is given up on
+    after timeout seconds. A refusal or failure is (False, git's last line)."""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    if not (env.get("GIT_SSH_COMMAND") or env.get("GIT_SSH") or _git(repo_path, "config", "--get", "core.sshCommand").stdout.strip()):
+        env["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes"
+    try:
+        got = subprocess.run(["git", "-C", str(repo_path), "push", f"--force-with-lease=refs/heads/{branch}:{sha}", remote, f":refs/heads/{branch}"],
+                             capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env, timeout=timeout,
+                             start_new_session=os.name == "posix")
+    except subprocess.TimeoutExpired:
+        return False, f"git push to {remote} timed out after {timeout} seconds"
+    except OSError as e:
+        return False, str(e)
+    if got.returncode == 0:
+        return True, f"deleted branch {branch} on {remote}"
+    lines = [l.strip() for l in (got.stderr or got.stdout).splitlines() if l.strip()]
+    return False, lines[-1] if lines else "git push failed"
+
+
+def _contained(repo_path: Path, commit: str, into: str) -> bool:
+    """Whether commit is in into by git alone: an ancestor of it, or merging it into it would
+    change nothing (a rebase or squash: merge-tree's tree is into's own). Never a commit message."""
+    if _git(repo_path, "merge-base", "--is-ancestor", commit, into).returncode == 0:
+        return True
+    merged = _git(repo_path, "merge-tree", "--write-tree", into, commit)
+    tree = _git(repo_path, "rev-parse", f"{into}^{{tree}}").stdout.split()[:1]
+    return merged.returncode == 0 and bool(tree) and merged.stdout.split()[:1] == tree
+
+
+def _in_trunk(repo, branch: str) -> bool:
+    """Whether a story's branch is in its trunk (repo: as_story's, whose trunk is the story's own)
+    by git alone (_contained): tidy_merged's merged check."""
+    return _contained(repo.path, f"refs/heads/{branch}", f"refs/heads/{repo.trunk}")
+
+
+def _shown_in_trunk(repo_path: Path, rb: str, rt: str, tip: str, trunk_at: str) -> bool:
+    """Whether the remote branch rb is in the remote trunk rt, by the refs as they stand: an
+    ancestor of it; or merging it into rt would change nothing (a rebase or squash: merge-tree's
+    tree is rt's own); or it is an ancestor of the recorded tip of the story's branch when it
+    was tidied, and the trunk recorded then (trunk_at, which held the merge) is an ancestor of rt."""
+    if _contained(repo_path, rb, rt):
+        return True
+    return bool(tip and trunk_at and _git(repo_path, "merge-base", "--is-ancestor", rb, tip).returncode == 0
+                and _contained(repo_path, tip, trunk_at) and _git(repo_path, "merge-base", "--is-ancestor", trunk_at, rt).returncode == 0)
+
+
+def drop_remote(repo_path: Path, remote: str, branch: str, trunk: str, *, tip: str = "", trunk_at: str = "",
+                keep=(), timeout: int = PUSH_TIMEOUT) -> tuple:
+    """(gone, line): delete a merged story's branch on its remote, only when the remote branch
+    itself is shown to be in the remote's trunk (_shown_in_trunk; tip and trunk_at are the
+    story's branch and trunk commits recorded before the tidy, when git showed the tip in that trunk), going by the remote-tracking
+    refs as they stand, and only if it is still at the commit that was checked. (True, "") when
+    its remote-tracking ref is already gone. Never a fetch, never --force, never a ref but the
+    story's branch: not the trunk, nor any of keep (the other trunks)."""
+    if not branch or branch in (trunk, *keep) or any(w.startswith("-") for w in (branch, remote)) or branch.startswith(("heads/", "tags/", "remotes/", "refs/")) or any(c in branch for c in "*?[:\\ "):
+        return False, f"its branch stays on {remote}: {branch!r} is not a branch to delete"
+    rb, rt = f"refs/remotes/{remote}/{branch}", f"refs/remotes/{remote}/{trunk}"
+    sha = _git(repo_path, "rev-parse", "--verify", "--quiet", rb)
+    if sha.returncode != 0:
+        return True, ""
+    if _git(repo_path, "rev-parse", "--verify", "--quiet", rt).returncode != 0 or not _shown_in_trunk(repo_path, rb, rt, tip, trunk_at):
+        return False, f"its branch stays on {remote}: it can't be shown to be in {remote}/{trunk}"
+    return _push_delete(repo_path, remote, branch, sha.stdout.strip(), timeout)
+
+
+def _remote_of(repo_path: Path, branch: str):
+    """The remote a story's branch was pushed to: the one its upstream names, else origin; None
+    when it has no remote-tracking ref there (it was never pushed)."""
+    named = _git(repo_path, "config", "--get", f"branch.{branch}.remote").stdout.strip()
+    for remote in dict.fromkeys(r for r in (named, "origin") if r and r != "."):
+        if _git(repo_path, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{branch}").returncode == 0:
+            return remote
+    return None
+
+
+def _latest_jobs(store) -> list:
+    """The last job on each tile, as the ledger has it now."""
+    return list({j["key"]: j for j in ledger.Ledger(store).read()["jobs"]}.values())
+
+
+def _job_in(state: dict, job: dict):
+    """The job in the ledger's state that is the one read (the same key and session id), not a
+    newer one on the same tile; None when it is gone."""
+    return next((j for j in reversed(state["jobs"]) if j["key"] == job["key"] and j.get("id") == job.get("id")), None)
+
+
+def pending(store) -> bool:
+    """Whether a story is waiting to be tidied or to have its branch deleted on a remote."""
+    return any(j.get("tidy") or j.get("remote") for j in _latest_jobs(store))
+
+
+def _said_once(store, job, field: str, line: str, log):
+    """Say line on the console unless it is what was said last for the job's field (and note it)."""
+    with ledger.Ledger(store).change() as state:
+        now_job = _job_in(state, job)
+        if now_job is None or now_job.get(field) == line:
+            return
+        now_job[field] = line
+    log(f"{job['key']} merged: {line}")
+
+
+def _rev(repo_path: Path, ref: str) -> str:
+    return _git(repo_path, "rev-parse", "--verify", "--quiet", ref).stdout.strip()
+
+
+def _tidy_merged_one(store, job, tile, sessions, log) -> list:
+    """Tidy one story merged from the board whose tile is in Done (tidy_merged). Where its branch
+    was pushed is noted on the job first (with the branch's commit and its trunk's), as tidy
+    deletes the local branch and its config; only a repo whose local branch git shows to be in its
+    trunk is noted, and each look replaces the entries of the last."""
+    key, name, text = job["key"], job["branch"], tile.text
+    cuts = [(c["name"], store.repo(c["name"])) for c in _cuts_of(store, job)]
+    remote = {}
+    for repo_name, repo in cuts:
+        tip = _rev(repo.path, f"refs/heads/{name}") if repo else ""
+        found = _remote_of(repo.path, name) if tip else None
+        trunk = story_trunk(store, repo, job, text) if found else None
+        trunk_at = _rev(repo.path, f"refs/heads/{trunk}") if found else ""
+        if found and trunk_at and name not in (trunk, repo.trunk, store.trunk) and _contained(repo.path, tip, trunk_at):
+            remote[repo_name] = {"remote": found, "branch": name, "trunk": trunk, "tip": tip, "trunk_at": trunk_at}
+    with ledger.Ledger(store).change() as state:
+        now_job = _job_in(state, job)
+        if now_job is None or not now_job.get("tidy") or now_job["state"] == "started" or ledger.rebasing(state, key):
+            return []  # changed since it was read, or its branch is being rebased: a later look tidies it
+        if remote:  # this look's entries replace the last look's; acted on only once the tidy mark is gone
+            now_job["remote"] = remote
+        else:
+            now_job.pop("remote", None)
+    try:
+        lines = tidy(store, text, merged=_in_trunk, job=job, sessions=sessions)
+    except (OSError, subprocess.SubprocessError) as e:
+        lines = [f"not tidied: {e}"]
+    kept = [l for l in lines if l.startswith(("kept ", "not tidied"))]
+    left = any(repo and _git(repo.path, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}").returncode == 0 for _, repo in cuts)
+    if kept or left:
+        if kept:
+            _said_once(store, job, "tidy_said", "; ".join(kept), log)
+        return [l for l in lines if l not in kept]
+    with ledger.Ledger(store).change() as state:
+        now_job = _job_in(state, job)
+        if now_job is not None:
+            for field in ("tidy", "tidy_in_done", "tidy_said"):
+                now_job.pop(field, None)
+    for line in lines:
+        log(f"{key} merged: {line}")
+    return lines
+
+
+def _drop_remotes(store, job, now: float, log) -> list:
+    """Try to delete a tidied story's branch on its remotes (drop_remote), at most once every REMOTE_RETRY seconds."""
+    key = job["key"]
+    if now - job.get("remote_tried", now - REMOTE_RETRY) < REMOTE_RETRY:
+        return []
+    with ledger.Ledger(store).change() as state:
+        now_job = _job_in(state, job)
+        if now_job is None:
+            return []
+        now_job["remote_tried"] = now
+    results = {}
+    for name, entry in job["remote"].items():
+        repo = store.repo(name)
+        results[name] = (drop_remote(repo.path, entry["remote"], entry["branch"], entry["trunk"], tip=entry.get("tip", ""),
+                                     trunk_at=entry.get("trunk_at", ""), keep=(repo.trunk, store.trunk)) if repo
+                         else (False, f"its branch stays on {entry['remote']}: repo `{name}` isn't in board.json any more"))
+    said, stays = [], []
+    with ledger.Ledger(store).change() as state:
+        now_job = _job_in(state, job)
+        if now_job is None:
+            return []
+        for name, (gone, line) in results.items():
+            if gone:
+                now_job.get("remote", {}).pop(name, None)
+                said += [line] * bool(line)
+            else:
+                stays.append(line)
+        if not now_job.get("remote"):
+            for field in ("remote", "remote_tried", "remote_said"):
+                now_job.pop(field, None)
+    for line in said:
+        log(f"{key} merged: {line}")
+    if stays:
+        _said_once(store, job, "remote_said", "; ".join(stays), log)
+    return said
+
+
+def _left_done(store, in_done: set, on_board: set, log):
+    """Keep each marked story's "tidy_in_done" (its tile has been in Done with the tidy mark): a tile
+    that was there and is back on the Build board outside Done loses the mark, and the remote
+    entries a look that kept everything noted, so a later move to Done tidies nothing at once.
+    in_done and on_board: the keys in the Build board's Done columns, and anywhere on it."""
+    with ledger.Ledger(store).change() as state:
+        for job in {j["key"]: j for j in state["jobs"]}.values():
+            if not job.get("tidy"):
+                continue
+            if job["key"] in in_done:
+                job["tidy_in_done"] = True
+            elif job.get("tidy_in_done") and job["key"] in on_board:
+                for field in ("tidy", "tidy_in_done", "tidy_said", "remote", "remote_tried", "remote_said"):
+                    job.pop(field, None)
+                log(f"{job['key']} left Done: it is no longer tidied as merged")
+
+
+def tidy_merged(store, snap, *, sessions: Sessions = SESSIONS, now=None, log=log) -> list:
+    """Stories merged from the board are tidied at once, not when archived: each latest job with
+    the tidy mark (a merge reply set it) whose tile is in a Done column of the Build board and
+    whose session is not at work, nor its branch being rebased (ledger.rebasing, read in the
+    transaction before the tidy), gets tidy, with the same rules: the branch in the trunk,
+    nothing uncommitted, all or nothing across the repos. What is kept stays marked and is said
+    once until it changes. A store with "tidy": false does nothing. Once a story is tidied its
+    branch on the remote goes too (drop_remote), tried at most every REMOTE_RETRY seconds. A
+    story merged by hand has no mark: archiving tidies it. One whose tile leaves Done again loses
+    the mark (_left_done). Whether a branch is in its trunk goes by git alone (_in_trunk), never by
+    a commit message naming it: branch names repeat, and a story reopened after its merge gets its
+    old name back. snap: the tiles.Snapshot of the boards. Returns the lines of what was done, for
+    the console."""
+    if not store.tidy:
+        return []
+    now = time.time() if now is None else now
+    done = {t.key: t for t in snap.tiles(store.build) if t.key and t.done}
+    _left_done(store, set(done), {t.key for t in snap.tiles(store.build) if t.key}, log)
+    said = []
+    for job in _latest_jobs(store):
+        if job.get("tidy") and job["key"] in done and job["state"] != "started" and job.get("branch"):
+            said += _tidy_merged_one(store, job, done[job["key"]], sessions, log)
+    for job in _latest_jobs(store):
+        if job.get("remote") and not job.get("tidy"):
+            said += _drop_remotes(store, job, now, log)
+    return said
 
 
 def discard(store, key: str, tile_text: str = "", *, sessions: Sessions = SESSIONS) -> list:
@@ -1773,4 +2201,5 @@ def summary(store, *, sessions: Sessions = None) -> dict:
     notice = renaming.notice(store, sessions=sessions or Sessions(sessions=lambda: seen_sessions(state)))
     return {"enabled": why is None, "why": why, "jobs": jobs, "blocked": state.get("blocked", {}),
             "merges": ledger.merge_offers(state["jobs"], state.get("merges", {}), store.num, state.get("inflight") or []),
+            "parked": state.get("parked", {}),
             "boards": {"build": build, "plan": plan}, "renaming": notice}

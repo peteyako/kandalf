@@ -30,7 +30,7 @@ html, body { height: 100%; margin: 0; }
   --line: #dfe1e6; --accent: #0c66e4; --accent-soft: #e9f2ff; --done: #1f845a; --warn: #c9372c; --warn-soft: #ffeceb;
   --shadow: 0 1px 1px rgba(9,30,66,.25), 0 0 1px rgba(9,30,66,.31);
   --code: #f1f2f4; --story: #22a06b; --p2: #c25100; --p3: #946f00; --yellow: #f5cd47;
-  --purple: #6e5dc6; --magenta: #ae2e8a; --teal: #1d7f8c;
+  --purple: #6e5dc6; --magenta: #ae2e8a; --teal: #1d7f8c; --parked: #919da5;
 }
 /* Dark mode, for every theme: data-mode on the root (applyTheme), from the Mode button or the OS. */
 :root[data-mode="dark"] { color-scheme: dark; }
@@ -40,7 +40,7 @@ html, body { height: 100%; margin: 0; }
   --line: #2c333a; --accent: #579dff; --accent-soft: #1c2b41; --done: #4bce97; --warn: #f87168; --warn-soft: #42221f;
   --shadow: 0 1px 1px rgba(0,0,0,.5), 0 0 1px rgba(0,0,0,.5);
   --code: #2c333a; --story: #4bce97; --p2: #fea362; --p3: #e2b203; --yellow: #e2b203;
-  --purple: #9f8fef; --magenta: #e774bb; --teal: #6cc3e0;
+  --purple: #9f8fef; --magenta: #e774bb; --teal: #6cc3e0; --parked: #415d6e;
 }
 :root[data-theme="classic"] body { background: var(--bg); color: var(--text); font: 14px/1.42 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; display: flex; flex-direction: column; }
 :root[data-theme="classic"] header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
@@ -69,6 +69,8 @@ html, body { height: 100%; margin: 0; }
 :root[data-theme="classic"] [data-kind="to-do"] { --colc: var(--yellow); }
 :root[data-theme="classic"] [data-kind="in-flight"] { --colc: var(--accent); }
 :root[data-theme="classic"] [data-kind="done"] { --colc: var(--done); }
+:root[data-theme="classic"] [data-kind="parked"] { --colc: var(--parked); }  /* the Build board's Parked column: set aside, on its trunk */
+:root[data-theme="classic"] .column[data-kind="parked"] { border-top-style: dashed; }
 /* The Plan board's kinds of work. */
 :root[data-theme="classic"] [data-kind="design-decision"] { --colc: var(--purple); }
 :root[data-theme="classic"] [data-kind="major-feature"] { --colc: var(--magenta); }
@@ -134,6 +136,10 @@ html, body { height: 100%; margin: 0; }
 :root[data-theme="classic"] .session button.busy .spin { animation: spin .7s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 :root[data-theme="classic"] .session-rest { margin-top: 3px; color: var(--muted); overflow-wrap: anywhere; }
+:root[data-theme="classic"] .parked { margin-top: 4px; }
+:root[data-theme="classic"] .parked-line { margin-top: 2px; color: var(--muted); overflow-wrap: anywhere; display: flex; gap: 6px; align-items: baseline; justify-content: space-between; }
+:root[data-theme="classic"] .parked-line.conflicts { color: var(--warn); }
+:root[data-theme="classic"] .parked-acts { margin-top: 3px; display: flex; gap: 4px; }
 :root[data-theme="classic"] .session.lost { border-left-color: var(--warn); background: var(--warn-soft); }
 /* It waits for input: an amber block and outline that stay until it is answered. */
 :root[data-theme="classic"] .session.waiting { border-left-color: var(--p2); background: color-mix(in srgb, var(--p2) 16%, transparent); }
@@ -203,6 +209,7 @@ html, body { height: 100%; margin: 0; }
 :root[data-theme="classic"] .card .kind { font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--story); margin-bottom: 2px; }
 :root[data-theme="classic"] .card.story { border-left: 3px solid var(--story); }
 :root[data-theme="classic"] .card.unmerged, :root[data-theme="classic"] .card.unmerged:hover { background: var(--warn-soft); outline: 2px solid var(--warn); outline-offset: -2px; }  /* in Done, but its branch isn't in dev yet */
+:root[data-theme="classic"] .card.parked, :root[data-theme="classic"] .card.parked:hover { outline: 2px dashed var(--muted); outline-offset: -2px; }  /* in Parked: set aside, kept on its trunk */
 :root[data-theme="classic"] .progress { height: 4px; background: var(--line); border-radius: 2px; margin-top: 8px; overflow: hidden; }
 :root[data-theme="classic"] .progress span { display: block; height: 100%; background: var(--done); }
 :root[data-theme="classic"] .progress.review span { background: var(--purple); }
@@ -329,7 +336,7 @@ html, body { height: 100%; margin: 0; }
   --bg: #f8f3e8; --ground: var(--bg);
   --col: #efe8da; --card: #ffffff; --text: #1c1c1a; --muted: #5f5f59; --link: #2f4bd8;
   --ink: #1c1c1a;                                  /* text on any coloured, glossy surface */
-  --bugs: #ff9584; --todo: #ffd257; --flight: #9db1ff; --done: #8fdca6; --accent: #9db1ff;
+  --bugs: #ff9584; --todo: #ffd257; --flight: #9db1ff; --done: #8fdca6; --accent: #9db1ff; --parked: #6c7e94;
   --on-accent: var(--ink);
   --ok: #1c6b3a;                                   /* "done" / success text */
   --neutral: var(--card);                          /* a plain ("white") button or chip */
@@ -380,7 +387,7 @@ html, body { height: 100%; margin: 0; }
   --head: "Space Grotesk", var(--sans); --title-font: var(--sans); --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
   --body-size: 14px; --title-size: 14px; --desc-size: 13px; --name-size: 15px; --name-weight: 600; --btn-weight: 600;
   --bg: #f5f5f1; --col: #ecece7; --text: #1c1c1a; --muted: #5f5f59; --link: #2f4bd8;
-  --bugs: #b93a2e; --todo: #1c1c1a; --flight: var(--accent); --done: #1a7448; --design: #6b3fd0; --major: #a3306e; --feature: #2f4bd8; --change: #0f6a73; --accent: #2f4bd8; --on-accent: #ffffff;
+  --bugs: #b93a2e; --todo: #1c1c1a; --flight: var(--accent); --done: #1a7448; --design: #6b3fd0; --parked: #6c7e94; --major: #a3306e; --feature: #2f4bd8; --change: #0f6a73; --accent: #2f4bd8; --on-accent: #ffffff;
   --ok: #1a7448; --neutral: transparent;
   --p1: #b93a2e; --p2: #a85a00; --st-work: #1a7448; --st-wait: #a85a00; --st-gone: #b93a2e;
   --ok-bg: #1a7448; --ok-fg: #ffffff; --danger: #b93a2e; --danger-fg: #ffffff; --code: #ecece7;
@@ -407,7 +414,7 @@ html, body { height: 100%; margin: 0; }
   --sans: Nunito, "Segoe UI", sans-serif; --head: Quicksand, "Trebuchet MS", sans-serif; --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
   --bg: #e6fbff; --ground: linear-gradient(180deg, #bfe9ff 0%, #e6fbff 50%, #d8ffd9 100%);
   --col: rgba(255,255,255,.55); --text: #0c2a3e; --muted: #3f5a6b; --link: #0a5fa8; --ink: #0c2a3e;
-  --bugs: #ff8d7a; --todo: #ffd95a; --flight: #6cc8ff; --done: #7fe38f; --design: #c9b0ff; --major: #ff9ecb; --feature: #6cc8ff; --change: #6fe0cf; --accent: #3fb6ff;
+  --bugs: #ff8d7a; --todo: #ffd95a; --flight: #6cc8ff; --done: #7fe38f; --design: #c9b0ff; --parked: #959ca6; --major: #ff9ecb; --feature: #6cc8ff; --change: #6fe0cf; --accent: #3fb6ff;
   --ok: #0f6b2e; --neutral: #e3f6ff; --code: #e3f6ff;
   --edge: rgba(12,42,62,.3); --shadow-c: rgba(12,42,62,.2); --dash: rgba(12,42,62,.4); --check-bc: rgba(12,42,62,.6);
   --bw: 1px; --ctl-radius: 8px; --input-bc: rgba(12,42,62,.35);
@@ -428,7 +435,7 @@ html, body { height: 100%; margin: 0; }
   --sans: "DM Sans", "Segoe UI", sans-serif; --head: "Baloo 2", "Trebuchet MS", sans-serif; --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
   --bg: #ffe2b3; --ground: radial-gradient(rgba(43,24,16,.14) 1.5px, transparent 1.5px) 0 0 / 22px 22px, #ffe2b3;
   --col: rgba(255,255,255,.4); --text: #2b1810; --muted: #6b4a3a; --link: #a3301d; --ink: #2b1810;
-  --bugs: #ff6b57; --todo: #ffc21a; --flight: #3dd6c4; --done: #7ddc6f; --design: #9d7bff; --major: #ff5a8a; --feature: #4fb8ff; --change: #3dd6c4; --accent: #ff5a8a;
+  --bugs: #ff6b57; --todo: #ffc21a; --flight: #3dd6c4; --done: #7ddc6f; --design: #9d7bff; --parked: #6c7e94; --major: #ff5a8a; --feature: #4fb8ff; --change: #3dd6c4; --accent: #ff5a8a;
   --ok: #1d6b17; --neutral: #fff6e6; --code: #fff6e6;
   --edge: #2b1810; --shadow-c: #2b1810; --dash: rgba(43,24,16,.5); --bw: 2px; --ctl-radius: 8px;
   --ctl-shadow: 2px 2px 0 var(--shadow-c); --ctl-shadow-hover: 3px 3px 0 var(--shadow-c); --chip-shadow: 0 0 0 transparent;
@@ -451,7 +458,7 @@ html, body { height: 100%; margin: 0; }
   --name-size: 15px; --name-case: uppercase; --name-track: .12em; --btn-case: uppercase; --btn-track: .08em;
   --bg: #efe6d0; --ground: radial-gradient(ellipse at 50% 30%, #f4ecd8 0%, #efe6d0 60%, #e4d8ba 100%);
   --col: transparent; --card: #fbf6e6; --text: #2a2418; --muted: #5d5340; --link: #7a2a22; --ink: #2a2418;
-  --bugs: #7a2a22; --todo: #2a2418; --flight: #1f4a5a; --done: #35592a; --design: #4a2f5e; --major: #7a2a22; --feature: #1f4a5a; --change: #5a4410; --accent: #7a2a22; --on-accent: #fbf6e6;
+  --bugs: #7a2a22; --todo: #2a2418; --flight: #1f4a5a; --done: #35592a; --design: #4a2f5e; --parked: #747d89; --major: #7a2a22; --feature: #1f4a5a; --change: #5a4410; --accent: #7a2a22; --on-accent: #fbf6e6;
   --ok: #35592a; --neutral: #fbf6e6; --code: #efe6d0;
   --p1: #7a2a22; --p1-fg: #fbf6e6; --p2: #e9c46a; --p2-fg: #2a2418;
   --st-work: #35592a; --st-wait: #8a5a00; --st-gone: #7a2a22;
@@ -483,7 +490,7 @@ html, body { height: 100%; margin: 0; }
   --solid-edge: #635d52;
   --head: "Space Grotesk", var(--sans); --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
   --bg: #fbf7ef; --col: #fffdf8; --text: #25221d; --muted: #635d52; --link: #5a3fd0; --ink: #25221d;
-  --bugs: #ffb3a6; --todo: #ffdc7a; --flight: #c3b8ff; --done: #a9e3b9; --design: #c3b8ff; --major: #ffb3a6; --feature: #a9d6f5; --change: #a9e3b9; --accent: #c3b8ff;
+  --bugs: #ffb3a6; --todo: #ffdc7a; --flight: #c3b8ff; --done: #a9e3b9; --design: #c3b8ff; --parked: #6c7e94; --major: #ffb3a6; --feature: #a9d6f5; --change: #a9e3b9; --accent: #c3b8ff;
   --ok: #1c6b3a; --neutral: #f3eee4; --code: #f3eee4;
   --edge: transparent; --shadow-c: transparent; --dash: rgba(37,34,29,.4); --check-bc: #8f8778; --bw: 1px; --ctl-radius: 8px;
   --ctl-shadow: 0 0 0 transparent; --ctl-shadow-hover: 0 2px 5px rgba(37,34,29,.14); --input-bc: #8f8778;
@@ -508,7 +515,7 @@ html, body { height: 100%; margin: 0; }
 }
 :root[data-theme="light"][data-mode="dark"] {   /* near-black, flat, hairlines */
   --bg: #17171a; --col: #1f1f23; --card: #26262b; --text: #ececea; --muted: #a3a39b; --link: #8ea2ff;
-  --bugs: #ff8a7a; --todo: #ececea; --done: #5fd39a; --design: #b39dff; --major: #f08cc0; --feature: #8ea2ff; --change: #5fc9d1; --accent: #8ea2ff; --on-accent: #111114;
+  --bugs: #ff8a7a; --todo: #ececea; --done: #5fd39a; --design: #b39dff; --parked: #76889e; --major: #f08cc0; --feature: #8ea2ff; --change: #5fc9d1; --accent: #8ea2ff; --on-accent: #111114;
   --ok: #5fd39a; --p1: #ff8a7a; --p2: #f0a95a; --st-work: #5fd39a; --st-wait: #f0a95a; --st-gone: #ff8a7a;
   --ok-bg: #1f6b45; --ok-fg: #ffffff; --danger: #c2493d; --danger-fg: #ffffff; --code: #2c2c31;
   --edge: #3a3a40; --solid-edge: #a3a39b; --dash: #6b6b66; --check-bc: #8a8a84; --input-bc: #44444b;
@@ -520,6 +527,7 @@ html, body { height: 100%; margin: 0; }
   --tab-fg: #a3a39b; --logo-hat: #ececea; --logo-brim: #17171a;
 }
 :root[data-theme="aqua"][data-mode="dark"] {    /* deep ocean: a night-sea gradient, frosted dark glass */
+  --parked: #6c7e94;
   --bg: #0a1e2e; --ground: linear-gradient(180deg, #06243a 0%, #0a1e2e 50%, #0b2a24 100%);
   --col: rgba(255,255,255,.06); --card: #11293d; --text: #e3f4ff; --muted: #9fc0d4; --link: #7cc8ff;
   --ok: #7fe38f; --neutral: #163650; --code: #163650;
@@ -548,7 +556,7 @@ html, body { height: 100%; margin: 0; }
 :root[data-theme="realm"][data-mode="dark"] {   /* the ledger by candlelight: ink-dark vellum, gilt and ember */
   --bg: #1c1913; --ground: radial-gradient(ellipse at 50% 30%, #2a251b 0%, #1c1913 60%, #14110c 100%);
   --card: #26211a; --text: #eadfc2; --muted: #b3a684; --link: #e0897d; --ink: #eadfc2; --rule-c: #4a4130;
-  --bugs: #d4776b; --todo: #eadfc2; --flight: #6fb0c4; --done: #8fbf7a; --design: #b48fd0; --major: #d4776b; --feature: #6fb0c4; --change: #d6b15a; --accent: #d4776b; --on-accent: #1c1913;
+  --bugs: #d4776b; --todo: #eadfc2; --flight: #6fb0c4; --done: #8fbf7a; --design: #b48fd0; --parked: #808790; --major: #d4776b; --feature: #6fb0c4; --change: #d6b15a; --accent: #d4776b; --on-accent: #1c1913;
   --ok: #8fbf7a; --neutral: #26211a; --code: #2e281e;
   --p1: #d4776b; --p1-fg: #1c1913; --p2: #e9c46a; --p2-fg: #1c1913;
   --st-work: #8fbf7a; --st-wait: #e0b04a; --st-gone: #d4776b;
@@ -598,7 +606,7 @@ html, body { height: 100%; margin: 0; }
 :root:not([data-theme="classic"]) button:active { transform: translate(1px, 1px); box-shadow: var(--sh, var(--gloss-n-hi)), 0 0 0 transparent; }
 :root:not([data-theme="classic"]) button:disabled { cursor: default; opacity: .7; transform: none; }
 /* Every coloured sticker has the full gloss and its own text colour; each one below sets only its --sb. */
-:root:not([data-theme="classic"]) button.primary, :root:not([data-theme="classic"]) button.danger:hover, :root:not([data-theme="classic"]) #fileSel button.on, :root:not([data-theme="classic"]) .check.on, :root:not([data-theme="classic"]) .prio-P1, :root:not([data-theme="classic"]) .prio-P2, :root:not([data-theme="classic"]) .pickup.on, :root:not([data-theme="classic"]) .pickup.bad, :root:not([data-theme="classic"]) .ready-label, :root:not([data-theme="classic"]) .column:is([data-kind="bugs"], [data-kind="to-do"], [data-kind="in-flight"], [data-kind="done"], [data-kind="design-decision"], [data-kind="major-feature"], [data-kind="feature"], [data-kind="change"]) .col-name, :root:not([data-theme="classic"]) .session-state:is(.s-started, .s-waiting, .s-lost) { --sf: var(--ink); --sg: var(--gloss); --sh: var(--gloss-hi); }
+:root:not([data-theme="classic"]) button.primary, :root:not([data-theme="classic"]) button.danger:hover, :root:not([data-theme="classic"]) #fileSel button.on, :root:not([data-theme="classic"]) .check.on, :root:not([data-theme="classic"]) .prio-P1, :root:not([data-theme="classic"]) .prio-P2, :root:not([data-theme="classic"]) .pickup.on, :root:not([data-theme="classic"]) .pickup.bad, :root:not([data-theme="classic"]) .ready-label, :root:not([data-theme="classic"]) .column:is([data-kind="bugs"], [data-kind="to-do"], [data-kind="in-flight"], [data-kind="done"], [data-kind="parked"], [data-kind="design-decision"], [data-kind="major-feature"], [data-kind="feature"], [data-kind="change"]) .col-name, :root:not([data-theme="classic"]) .session-state:is(.s-started, .s-waiting, .s-lost) { --sf: var(--ink); --sg: var(--gloss); --sh: var(--gloss-hi); }
 :root:not([data-theme="classic"]) button.primary, :root:not([data-theme="classic"]) #fileSel button.on { --sb: var(--accent); --sf: var(--on-accent); }
 :root:not([data-theme="classic"]) button.danger:hover, :root:not([data-theme="classic"]) button.primary.danger { --sb: var(--danger); --sf: var(--danger-fg); }
 /* Inline text buttons stay flat: no sticker until hovered. */
@@ -718,11 +726,12 @@ dialog#settingsDlg { width: min(560px, 94vw); }
 :root:not([data-theme="classic"]) [data-kind="to-do"] { --colc: var(--todo); }
 :root:not([data-theme="classic"]) [data-kind="in-flight"] { --colc: var(--flight); }
 :root:not([data-theme="classic"]) [data-kind="done"] { --colc: var(--done); }
+:root:not([data-theme="classic"]) [data-kind="parked"] { --colc: var(--parked); }  /* the Build board's Parked column */
 :root:not([data-theme="classic"]) [data-kind="design-decision"] { --colc: var(--design); }
 :root:not([data-theme="classic"]) [data-kind="major-feature"] { --colc: var(--major); }
 :root:not([data-theme="classic"]) [data-kind="feature"] { --colc: var(--feature); }
 :root:not([data-theme="classic"]) [data-kind="change"] { --colc: var(--change); }
-:root:not([data-theme="classic"]) .column:is([data-kind="bugs"], [data-kind="to-do"], [data-kind="in-flight"], [data-kind="done"], [data-kind="design-decision"], [data-kind="major-feature"], [data-kind="feature"], [data-kind="change"]) .col-name { --sb: var(--colc); }
+:root:not([data-theme="classic"]) .column:is([data-kind="bugs"], [data-kind="to-do"], [data-kind="in-flight"], [data-kind="done"], [data-kind="parked"], [data-kind="design-decision"], [data-kind="major-feature"], [data-kind="feature"], [data-kind="change"]) .col-name { --sb: var(--colc); }
 :root:not([data-theme="classic"]) .col-head { display: flex; align-items: center; gap: 8px; padding: 0 0 12px; cursor: grab; }
 :root:not([data-theme="classic"]) .col-name { font: var(--name-weight) var(--name-size)/1.42 var(--head); text-transform: var(--name-case); letter-spacing: var(--name-track); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :root:not([data-theme="classic"]) .col-head .col-name, :root:not([data-theme="classic"]) .list-head .col-name { flex: 0 1 auto; min-width: 0; padding: 5px 16px; line-height: 1.25; }
@@ -794,6 +803,10 @@ dialog#settingsDlg { width: min(560px, 94vw); }
 :root:not([data-theme="classic"]) .session button .spin { display: inline-block; }
 :root:not([data-theme="classic"]) .session button.busy .spin { animation: spin .7s linear infinite; }
 :root:not([data-theme="classic"]) .session-rest { margin-top: 5px; color: var(--muted); overflow-wrap: anywhere; }
+:root:not([data-theme="classic"]) .parked { margin-top: 6px; }
+:root:not([data-theme="classic"]) .parked-line { margin-top: 4px; color: var(--muted); overflow-wrap: anywhere; display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+:root:not([data-theme="classic"]) .parked-line.conflicts { color: var(--warn); }
+:root:not([data-theme="classic"]) .parked-acts { margin-top: 6px; display: flex; gap: 6px; }
 :root:not([data-theme="classic"]) .session-ask { margin-top: 6px; font-size: 14px; font-weight: 700; color: var(--text); }
 /* It waits for input: the whole tile changes, with a heavier outline, until it is answered. */
 :root:not([data-theme="classic"]) .card.needs-you { --this-bg: var(--waiting-bg); --bw-now: var(--state-bw); --bc-now: var(--wait-bc); }
@@ -805,6 +818,8 @@ dialog#settingsDlg { width: min(560px, 94vw); }
 :root:not([data-theme="classic"]) .ready-note { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 :root:not([data-theme="classic"]) .ready-label { display: inline-block; margin-right: 6px; padding: 0 6px; font: 700 11px var(--mono); line-height: 1.5; --sb: var(--ok-bg); --sf: var(--ok-fg); }
 :root:not([data-theme="classic"]) .tv-ready { margin: 6px 0 12px; font-size: 14px; }
+/* In Parked: set aside and kept on its trunk, a tile with a dashed edge and no ready flash. */
+:root:not([data-theme="classic"]) .card.parked { --bw-now: var(--state-bw); --bc-now: var(--muted); border-style: dashed; }
 /* In Done, but its branch isn't in the trunk yet: a red tile, and a label to say so. */
 :root:not([data-theme="classic"]) .card.unmerged { --this-bg: var(--warn-bg); --bw-now: var(--state-bw); --bc-now: var(--warn-bc); }
 :root:not([data-theme="classic"]) .card.unmerged > .meta::after { content: "not merged"; padding: 0 6px; border: var(--bw) solid var(--edge); border-radius: var(--ctl-radius); font-weight: 700; color: var(--danger-fg);
@@ -1047,10 +1062,13 @@ dialog#settingsDlg { width: min(560px, 94vw); }
 :root[data-theme="classic"] #stats [data-stat=ready] { --stat-c: var(--done); }
 :root[data-theme="classic"] #stats :is([data-stat=queued], [data-stat=paused], [data-stat=idle]) { --stat-c: var(--muted); }
 :root[data-theme="classic"] #stats [data-stat=unmerged] { --stat-c: var(--warn); }
+:root[data-theme="classic"] #stats [data-stat=parked] { --stat-c: var(--parked); }
 :root:not([data-theme="classic"]) #stats :is([data-stat=work], [data-stat=ready]) { --stat-c: var(--st-work); }
 :root:not([data-theme="classic"]) #stats [data-stat=need] { --stat-c: var(--st-wait); }
 :root:not([data-theme="classic"]) #stats :is([data-stat=queued], [data-stat=paused], [data-stat=idle]) { --stat-c: var(--muted); }
 :root:not([data-theme="classic"]) #stats [data-stat=unmerged] { --stat-c: var(--st-gone); }
+:root:not([data-theme="classic"]) #stats [data-stat=parked] { --stat-c: var(--parked); }
+:root #stats [data-stat=parked]:not(.on) b { color: var(--text); }  /* the quiet slate is too pale for a number on a light strip: it stays on the underline */
 :root .session-reply > summary::-webkit-details-marker { display: none; }
 :root .session-reply > summary::before { content: "▸"; display: inline-block; width: 1.1em; }
 :root .session-reply[open] > summary::before { content: "▾"; }
@@ -1083,7 +1101,7 @@ body.picking .card { cursor: pointer; position: relative; }
 :root #fileSel button:disabled { opacity: .4; cursor: default; }
 #viewSel[hidden], #mapView[hidden] { display: none; }
 #mapView { flex: 1 1 auto; min-height: 440px; position: relative; overflow: hidden; margin: 10px 20px 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg);
-  --m-backlog: var(--muted); --m-planned: #d9952b; --m-flight: var(--accent); --m-done: var(--done, #2e9e6b); --m-need: var(--warn, #c9372c); }
+  --m-backlog: var(--muted); --m-planned: #d9952b; --m-flight: var(--accent); --m-done: var(--done, #2e9e6b); --m-need: var(--warn, #c9372c); --m-parked: var(--parked); }
 #mapSvg { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; user-select: none; }
 #mapSvg.dragging { cursor: grabbing; }
 #mapPan.glide { transition: transform .6s cubic-bezier(.22,.9,.3,1); }
@@ -1105,7 +1123,8 @@ body.picking .card { cursor: pointer; position: relative; }
 #mapSvg .m-node:focus { outline: none; }
 #mapSvg .m-node:focus-visible .m-dot { stroke: var(--text); stroke-width: 3; }
 #mapSvg .m-node.planned { color: var(--m-planned); } #mapSvg .m-node.flight { color: var(--m-flight); } #mapSvg .m-node.done { color: var(--m-done); }
-#mapSvg .m-node.need { color: var(--m-need); } #mapSvg .m-node.ready { color: var(--m-done); }
+#mapSvg .m-node.parked { color: var(--m-parked); } #mapSvg .m-node.need { color: var(--m-need); } #mapSvg .m-node.ready { color: var(--m-done); }
+#mapSvg .m-park-ring { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-dasharray: 3 3; pointer-events: none; }
 #mapSvg .m-dot { fill: currentColor; stroke: var(--bg); stroke-width: 2; }
 #mapSvg .m-node.done .m-dot { fill-opacity: .55; }
 #mapSvg .m-node:hover .m-dot { filter: brightness(1.15) drop-shadow(0 0 5px currentColor); }
@@ -1208,7 +1227,7 @@ dialog#splitDlg { width: min(560px, 94vw); max-height: 90vh; overflow-y: auto; }
 #mapView .m-hop, #mapView .m-epic { display: flex; gap: 8px; align-items: baseline; text-align: left; padding: 5px 8px; margin: 0 -8px; width: calc(100% + 16px); border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 13px; cursor: pointer; box-shadow: none; }
 #mapView .m-hop:hover, #mapView .m-epic:hover, #mapView .m-hop:focus-visible, #mapView .m-epic:focus-visible { background: var(--accent-soft, var(--line)); outline: none; }
 #mapView .m-hop i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; color: var(--m-backlog); }
-#mapView .m-hop.planned i { color: var(--m-planned); } #mapView .m-hop.flight i { color: var(--m-flight); } #mapView .m-hop.done i, #mapView .m-hop.ready i { color: var(--m-done); } #mapView .m-hop.need i { color: var(--m-need); }
+#mapView .m-hop.planned i { color: var(--m-planned); } #mapView .m-hop.flight i { color: var(--m-flight); } #mapView .m-hop.done i, #mapView .m-hop.ready i { color: var(--m-done); } #mapView .m-hop.need i { color: var(--m-need); } #mapView .m-hop.parked i { color: var(--m-parked); }
 #mapView .m-hop b { font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); flex: none; }
 #mapView .m-hop.done span { color: var(--muted); text-decoration: line-through; }
 #mapView .m-hop em { margin-left: auto; flex: none; font-style: normal; font-size: 10px; color: var(--m-planned); border: 1px solid; border-radius: 999px; padding: 0 6px; }
@@ -1359,6 +1378,7 @@ applyTheme(themeNow, accentNow);
     <div class="row">
       <span class="spacer"></span>
       <button value="cancel" formnovalidate id="askCancel">Cancel</button>
+      <button value="alt" formnovalidate id="askAlt" hidden></button>
       <button value="ok" class="primary" id="askOk">OK</button>
     </div>
   </form>
@@ -1441,6 +1461,7 @@ function readsAsBoard(text, d) {
 const IN_FLIGHT_RE = /^(?!.*\bnot\b).*\b(?:in[\s_-]*flight|progre\w*|doing|wip|working|under[\s_-]*way|ongoing|active)\b/i;  // tiles.py: IN_FLIGHT_RE
 const DONE_COL_RE = /^(?!.*\bnot\b).*\b(?:done|shipped|completed?|finished|closed|merged|released|deployed|delivered|resolved)\b/i;  // tiles.py: DONE_COL_RE
 const isDoneCol = name => DONE_COL_RE.test(name);
+const PARKED_COL_RE = /^(?!.*\bnot\b).*\b(?:parked|parking|on[\s_-]*hold|holding|held|shelved)\b/i;  // tiles.py: PARKED_COL_RE
 const DECISION_COL_RE = /^(?!.*\bnot\b).*\b(?:decisions?|decide)\b/i;  // tiles.py: DECISION_COL_RE
 const isDecisionCol = name => DECISION_COL_RE.test(name);
 function columnKind(name) {
@@ -1781,10 +1802,74 @@ let STORE_PICKUP_COLUMN = "";  // the store's "pickupColumn" (/api/files); "": a
 // Whether a column's tiles are picked up: the store's pickupColumn by name, in any case, else
 // any In flight column (pickup.is_pickup_column).
 const isPickupColumn = name => STORE_PICKUP_COLUMN ? name.trim().toLowerCase() === STORE_PICKUP_COLUMN.trim().toLowerCase() : IN_FLIGHT_RE.test(name);
-let pickups = { enabled: false, why: null, jobs: [] };  // /api/pickup: why pickup is off (null: on), blocked ({key: [blockers]}, absent from an older server), and jobs of {key, title, with, state, behind, id, branch, error}
+const isParkedCol = name => PARKED_COL_RE.test(name) && !isPickupColumn(name) && !isDoneCol(name);  // tiles.py: is_parked_column
+// Whether a column is a parked one on the board open now: a Parked column of the Plan board is an ordinary column.
+const parkedOnBuild = name => file === PICKUP_BOARD && isParkedCol(name);
+// A column's data-kind, which its colour comes from: "parked" for a parked column of the Build board, else its kind
+// (In flight, Done) or its own name, lower case with dashes.
+const columnKindAttr = name => parkedOnBuild(name) ? "parked" : (columnKind(name) || name.trim()).toLowerCase().replace(/\s+/g, "-");
+let pickups = { enabled: false, why: null, jobs: [], parked: {} };  // /api/pickup: why pickup is off (null: on), blocked ({key: [blockers]}, absent from an older server), jobs of {key, title, with, state, behind, id, branch, error}, and parked ({KEY: {REPO: {result, why, files, behind, trunk, tip, at, rebased}}}: where each parked story's branch stands, parked.py)
 // The line at the top of the Build board's In flight column saying why pickup is off, unless
 // this browser hid that very sentence (× on it; a new reason shows again).
 const pickupHintShows = (board, colName, why, hidden) => board === PICKUP_BOARD && isPickupColumn(colName) && !!why && why !== hidden;
+// Whether a story's tile is in a Parked column of the Build board with pickup on: the only place its
+// card shows where its branch stands and the buttons that rebase it. (tiles.py: is_parked_column, on the Build board)
+const parkedHere = key => !!key && file === PICKUP_BOARD && pickups.enabled && isParkedCol(findCardByKey(key)?.s.name || "");
+// One repo's line on a parked card, from its entry in pickups.parked[key] (s; undefined before the server has looked).
+// repo: its name when the story has several, else null. trunk: the branch it is rebased onto. now: unix seconds.
+function parkedLine(repo, s, trunk, now) {
+  if (!s) return "";
+  const when = t => {
+    const d = new Date(t * 1000), p = n => String(n).padStart(2, "0");
+    return `${MONTHS[d.getMonth()]} ${d.getDate()}${d.getFullYear() !== new Date(now * 1000).getFullYear() ? " " + d.getFullYear() : ""} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  };
+  let text;
+  if (s.result === "conflicts") text = `conflicts with ${trunk}${s.files?.length ? ": " + s.files.join(", ") : ""}`;
+  else if (s.result === "failed" || s.result === "skipped") text = (s.result === "skipped" && s.behind > 0 ? `${s.behind} behind ${trunk} · ` : "") + "not rebased" + (s.why ? `: ${s.why}` : "");
+  else if (s.result === "current" || s.result === "rebased") text = `on the tip of ${trunk}` + (s.rebased ? `, rebased ${when(s.rebased)}` : "");
+  else return "";  // a result this page doesn't know says nothing
+  return (repo ? repo + ": " : "") + text;
+}
+// Whether dropping a tile on a column asks to merge it first (board: the file the tile is on; enabled: pickup is on):
+// on the Build board, a drop from a pickup or Parked column on a Done column, of a story that can take a
+// reply and is not at work, and that may have something to merge: a ready one unless the server found it has
+// nothing (job.empty, which pickup.summary works out for a ready story only), and a parked one that isn't ready,
+// as nothing says it has nothing. key: the dropped tile's own key; a sub-story taken along in its master's session
+// has no session of its own to reply to, so it asks nothing.
+function dropAsksToMerge(job, fromCol, toCol, board, enabled, key) {
+  if (!job || job.key !== key || !enabled || board !== PICKUP_BOARD || !isDoneCol(toCol)) return false;
+  if (!isPickupColumn(fromCol) && !isParkedCol(fromCol)) return false;
+  const toMerge = job.ready ? !job.empty : !!job.parked;
+  return canDo(job, "reply") && !canDo(job, "pause") && job.state !== "started" && toMerge;
+}
+// Whether a reply box's Squash box is held off: a parked story is squashed when it is merged, so Squash counts only with Merge.
+const squashWaits = (job, steps) => !!job.parked && !steps.includes("merge");
+// The board with the story's tile at the top of its first parked column: the column it has, else a new
+// Parked one made before the first Done column, or last. The board it is given is left as it was.
+function withParkedColumn(board, key) {
+  const card = board.sections.flatMap(s => s.cards).find(c => cardKey(c) === key);
+  if (!card) return board;
+  const sections = board.sections.map(s => ({ ...s, cards: s.cards.filter(c => c !== card) }));
+  let to = sections.find(s => isParkedCol(s.name));
+  if (!to) {
+    to = { id: nextId++, name: "Parked", intro: [], cards: [] };
+    const done = sections.findIndex(s => isDoneCol(s.name));
+    sections.splice(done < 0 ? sections.length : done, 0, to);
+  }
+  to.cards.unshift(card);
+  return { ...board, sections };
+}
+// A Rebase that was asked for: the keys whose buttons show busy ({until: ms, was: their entries' times then}) until the
+// server's look at them changes (the rebase runs after the request returns) or the time is up. Like statusBusy.
+const REBASE_WAIT_MS = 150000;
+const rebaseBusy = new Map();
+const parkedMarks = key => Object.values(pickups.parked?.[key] || {}).map(s => s.at).join(",");
+function parkedBusy(key) {
+  const b = rebaseBusy.get(key);
+  if (b && Date.now() < b.until && parkedMarks(key) === b.was) return true;
+  rebaseBusy.delete(key);
+  return false;
+}
 const HINT_KEY = () => "board.pickupHintHidden." + STORE_NAME;
 function hiddenHint() { try { return localStorage.getItem(HINT_KEY()) || ""; } catch { return ""; } }
 const pickupHintHTML = sec => pickupHintShows(file, sec.name, pickups.why, hiddenHint())
@@ -1818,13 +1903,19 @@ function jobView(job) {
   if (job.view) return job.view;
   const at = job.state, actions = [];
   const label = at === "started" ? (job.pausing ? "pausing" : "working") : at === "idle" && job.waiting ? "waiting for you" : STOPPED[at] || "";
-  if (["started", "idle", "lost"].includes(at) && !job.pausing) actions.push("reply");
-  if (at === "started") actions.push("pause");
-  if (at === "waiting") actions.push("startnow");
-  if (["paused", "idle", "lost"].includes(at)) actions.push("continue");
-  if (at === "paused") actions.push("queue");
-  if (at === "failed") actions.push("restart");
+  if ((["started", "idle", "lost"].includes(at) || (job.parked && at === "paused")) && !job.pausing) actions.push("reply");
+  if (job.parked) {  // a parked story's card takes a message: no Pause, Continue or Queue, but Pause now while its handoff turn goes (jobs.py: view)
+    if (at === "started" && job.pausing) actions.push("pause");
+  } else {
+    if (at === "started") actions.push("pause");
+    if (at === "waiting") actions.push("startnow");
+    if (["paused", "idle", "lost"].includes(at)) actions.push("continue");
+    if (at === "paused") actions.push("queue");
+    if (at === "failed") actions.push("restart");
+  }
   if (actions.includes("reply") && at !== "started" && job.ready && job.empty) actions.push("close");
+  // Rebase and Resolve: a parked story whose session isn't at work, writing its handoff or told to merge (jobs.py: view).
+  if (job.parked && at !== "started" && !job.pausing && !job.closing && !job.tidy) actions.push("rebase");
   return { label, actions };
 }
 // What a draft shows: its label and the buttons open to it (drafts.py: view; view_cases.json "drafts").
@@ -1919,11 +2010,16 @@ function mergeAllHTML(key, base) {
     : "";
   return `<div class="merge-all" data-key="${key}">${finished}${button}${left}</div>`;
 }
-function replyHTML(job) {
+function replyHTML(job, extra = "") {
   const draft = replyDrafts[job.key] || { text: "", steps: [] };
   const atWork = canDo(job, "pause");
   const open = wantsReply(job) || replyOpen.has(job.key) || !!draft.text || draft.steps.length > 0;
-  const step = (id, label) => `<label><input type="checkbox" data-step="${id}"${draft.steps.includes(id) ? " checked" : ""}> ${label}</label>`;
+  const waits = squashWaits(job, draft.steps);
+  const step = (id, label) => {
+    const parkedSquash = id === "squash" && job.parked;  // its box is held off until Merge is ticked (the click handler keeps it so)
+    const on = draft.steps.includes(id) && !(parkedSquash && waits);
+    return `<label${parkedSquash ? ' title="A parked story is squashed when it is merged"' : ""}><input type="checkbox" data-step="${id}"${parkedSquash ? " data-parked" : ""}${on ? " checked" : ""}${parkedSquash && waits ? " disabled" : ""}> ${label}</label>`;
+  };
   const trunks = [...new Set((job.repos || []).map(c => c.trunk).filter(Boolean))];  // the story's own repos' trunks
   const into = trunks.length > 1 ? "each trunk" : esc(trunks[0] || STORE_TRUNK);
   // A story with nothing to merge (a master whose sub-stories did the work: pickup.nothing_to_merge) is closed, not merged.
@@ -1946,7 +2042,7 @@ function replyHTML(job) {
       <div class="reply-body"><div class="log-head"><span>What the session said and ran, newest last</span><a href="/log?key=${job.key}" target="_blank" data-act="open" title="Open this log in a window of its own">↗ window</a></div>
       <pre class="session-log" data-log="${job.key}" tabindex="0">${esc(logTexts[job.key] ?? "Loading the log…")}</pre>
       <textarea data-reply="${job.key}" rows="2" placeholder="${esc(hint)} (⌘↵ sends)">${esc(draft.text)}</textarea>
-      <div class="reply-row">${steps}<button type="button" data-act="reply" data-key="${job.key}" title="${esc(`Send this into the same ${AGENT} conversation; it gets back to work`)}">${send}</button></div></div></details>`;
+      <div class="reply-row">${steps}${extra}<button type="button" data-act="reply" data-key="${job.key}" title="${esc(`Send this into the same ${AGENT} conversation; it gets back to work`)}">${send}</button></div></div></details>`;
 }
 // Opening or folding a box by its chevron is remembered (replyOpen) across redraws, and an
 // opened one loads its log at once.
@@ -1982,16 +2078,45 @@ function sessionHTML(session, key) {
   const look = job?.state === "lost" ? " lost" : waiting ? " waiting" : "";
   // A paused story out of In flight carries on by moving back there, not with a button.
   const away = !!key && job?.state === "paused" && !isPickupColumn(findCardByKey(key)?.s.name || "");
+  const parked = parkedHere(key);
+  const removed = parked && job?.state === "paused" && !job.adopted;  // a parked story at rest has no session left to attach to, unless the board left it alone
+  const home = key ? findCardByKey(key) : undefined;
+  // Park sits beside the review boxes of a finished story still in flight.
+  const park = !!home && pickups.enabled && file === PICKUP_BOARD && isPickupColumn(home.s.name) && storyParts(home.c, home.s.name).ready !== null && !canDo(job, "pause");
   return `<div class="session${look}"><div class="session-top">
       <span class="session-id">${agentIcon()} ${AGENT} session <code>${session.id}</code></span>
       ${state ? `<span class="session-state s-${stateClass}">${state}</span>` : ""}<span class="session-acts">
-      <button type="button" data-act="copy" data-copy="${attach}" title="Copy the command that opens this session: ${attach}">Copy attach</button>
+      ${removed ? "" : `<button type="button" data-act="copy" data-copy="${attach}" title="Copy the command that opens this session: ${attach}">Copy attach</button>`}
       ${key ? `<button type="button" data-act="status" data-key="${key}"${statusBusy.has(key) ? ' class="busy" disabled' : ""} title="Check this session and its branch now, and write what is found as the story's status"><span class="spin">⟳</span> Status</button>` : ""}
       ${job && !away ? wakeButton(job) : ""}</span></div>
-    ${away ? `<div class="session-ask">⏸ Paused: its handoff is on the tile. Move it back to In flight to have a new session carry on.</div>` : ""}
+    ${away ? `<div class="session-ask">${parked ? parkedNote(job) : "⏸ Paused: its handoff is on the tile. Move it back to In flight to have a new session carry on."}</div>` : ""}
     ${waiting ? `<div class="session-ask">⏸ Waiting for your input: ${WAITING[job.waiting] || "it stopped"}. Answer below, or open it (Copy attach).</div>` : ""}
-    ${canMessage(job) ? replyHTML(job) : ""}
+    ${parked ? parkedHTML(key, job) : ""}
+    ${canMessage(job) ? replyHTML(job, park ? parkButton(key) : "") : ""}
     ${session.rest ? `<div class="session-rest">${inline(session.rest)}</div>` : ""}</div>`;
+}
+// What a parked card at rest says: its handoff is on the tile and its session removed, or, for a session the board
+// didn't start (job.adopted, pickup.py: _revived), that it was left as it is.
+const parkedNote = job => (job.adopted ? "⏸ Parked: its session was left as it is."
+  : `⏸ Parked: its handoff is on the tile and its session ${job.retired ? "was" : "is being"} removed.`)
+  + " Merge or message it from here, or move it back to In flight to carry on.";
+const parkButton = key => `<button type="button" data-act="park" data-key="${key}" title="Put this story in the Parked column, to wait there for its merge. Its session and branch stay, and the server keeps the branch on its trunk.">Park</button>`;
+// What a parked card says under its session line: where each repo's branch stands, with Resolve on a line that
+// conflicts, and Rebase. Neither button works while a parked job doesn't take rebase (jobView): its session is at
+// work, writing its handoff or told to merge. A tile with no parked job takes them, as the server's route does.
+function parkedHTML(key, job) {
+  const home = findCardByKey(key), trunk = (home && storyParts(home.c, home.s.name).base) || STORE_TRUNK;
+  const entries = Object.entries(pickups.parked?.[key] || {}), now = Date.now() / 1000;
+  const atWork = !!job?.parked && !canDo(job, "rebase"), busy = parkedBusy(key);
+  const why = atWork ? ` disabled title="${esc(`${AGENT} is at work on this story: wait for it to stop`)}"` : "";
+  const lines = entries.map(([repo, s]) => {
+    const text = parkedLine(entries.length > 1 ? repo : null, s, trunk, now);
+    if (!text) return "";
+    const resolve = s.result === "conflicts" ? `<button type="button" data-act="resolve" data-key="${key}"${why || ` title="${esc(`${AGENT} rebases the branch onto ${trunk}, resolves the conflicts, runs the tests and updates the Ready for review line, then stops without merging`)}"`}>Resolve</button>` : "";
+    return `<div class="parked-line${s.result === "conflicts" ? " conflicts" : ""}"><span>${esc(text)}</span>${resolve}</div>`;
+  });
+  const rebase = `<button type="button" data-act="rebase" data-key="${key}"${busy ? ' class="busy" disabled title="Rebasing: the line above changes when the server has looked"' : why || ` title="${esc(`Rebase the branch onto ${trunk} now, in its worktree`)}"`}><span class="spin">⟳</span> Rebase</button>`;
+  return `<div class="parked">${lines.join("")}<div class="parked-acts">${rebase}</div></div>`;
 }
 // Where a pickup stands, for a tile whose text doesn't show it in a session block.
 function pickupTag(key, sec, session) {
@@ -2437,6 +2562,7 @@ const STATS = [
   ["paused", "❙❙", "paused", "Stopped with a handoff, waiting for Continue"],
   ["idle", "○", "idle", "Their session stopped without asking anything, as a master's does while its sub-stories are built. Continue gets one going"],
   ["unmerged", "⎇", "not merged", "Done, but their branch isn't merged"],
+  ["parked", "⏸", "parked", "Finished or set aside, kept on their trunk until you merge them"],
 ];
 // Which of the strip's states a tile is in, or "": most tiles are in none. A tile carried
 // along with another story's session isn't a build of its own. "need" is the tiles renderCard
@@ -2446,6 +2572,7 @@ function buildState(c, sec) {
   const key = cardKey(c);
   if (!key) return "";
   if (unmerged[key]) return "unmerged";
+  if (parkedOnBuild(sec.name)) return "parked";  // not at work and not waiting on a review: it waits for its merge
   const job = isPickupColumn(sec.name) ? pickupFor(key) : undefined;
   if (job && job.key !== key) return "";
   if (job?.state === "started") return "work";
@@ -2563,9 +2690,9 @@ function mapState(job) {
 function mapGraph(index, links, jobs) {
   const domains = tileDomains(index), nodes = new Map();
   for (const [key, t] of index) {
-    const where = t.done ? "done" : t.file !== PICKUP_BOARD ? "backlog" : isPickupColumn(t.column) ? "flight" : "planned";
+    const where = t.done ? "done" : t.file !== PICKUP_BOARD ? "backlog" : isPickupColumn(t.column) ? "flight" : isParkedCol(t.column) ? "parked" : "planned";
     nodes.set(key, { key, title: t.title, file: t.file, column: t.column, where, domain: domains.get(key),
-      state: where === "flight" ? mapState(jobs.findLast(j => j.key === key)) : "",  // as buildState: only in the pickup column
+      state: where === "flight" ? mapState(jobs.findLast(j => j.key === key)) : where === "parked" ? "parked" : "",  // as buildState: only in the pickup column, or parked
       parent: t.parent && index.has(t.parent) ? t.parent : null, kids: [], mentions: [], linked: [], blockedBy: [], blocks: [],
       blocked: blocking(key, index).length > 0, next: false });
   }
@@ -3002,6 +3129,12 @@ function cardLook(job, forReview) {
   if (forReview) return " ready";
   return job?.state === "lost" ? " lost" : "";
 }
+// How a tile stands in its column: parked (in a Parked column of the Build board), noted (its Ready for review
+// note shows) and forReview (its green outline shows: a parked tile keeps the note but not the outline).
+function cardStance(plain, ready, colName) {
+  const parked = !plain && parkedOnBuild(colName), noted = !plain && ready !== null && !isDoneCol(colName);
+  return { parked, noted, forReview: noted && !parked };
+}
 // A plan doc (anything in active/ or archive/ but the archive log, or any file that isn't
 // board-shaped) shows as a formatted document, not as columns.
 function isDocFile() { return (file.includes("/") && file !== "archive/archived.md") || readonly; }
@@ -3066,13 +3199,12 @@ function renderBoard() {
   for (const s of doc.sections) {
     const col = document.createElement("section");
     col.className = "column"; col.dataset.id = s.id;
-    const kind = columnKind(s.name) || s.name.trim();  // In progress, Shipped...: coloured as In flight, Done
-    col.dataset.kind = kind.toLowerCase().replace(/\s+/g, "-");
+    col.dataset.kind = columnKindAttr(s.name);  // In progress, Shipped...: coloured as In flight, Done
     const shown = sortCards(s.cards.filter(c => matchesFilter(c, q) && (!stat || buildState(c, s) === stat)));
     col.innerHTML = `
       <div class="col-head" draggable="true" title="Drag to reorder columns">
         <span class="col-name">${esc(s.name)}</span><span class="col-count">${q ? shown.length + "/" : ""}${s.cards.length}</span>
-        ${clearButtons(s)}<button data-act="rename" title="Rename column">✎</button><button data-act="delcol" title="Delete column">✕</button>
+        ${clearButtons(s)}${parkedButtons(s)}<button data-act="rename" title="Rename column">✎</button><button data-act="delcol" title="Delete column">✕</button>
       </div>
       ${pickupHintHTML(s)}
       ${trimBlank(s.intro).length ? `<details class="col-intro"><summary>Notes</summary><div>${inline(trimBlank(s.intro).join("\n"))}</div></details>` : ""}
@@ -3139,9 +3271,9 @@ function renderCard(c, sec) {
   const notMerged = !plain && key && unmerged[key];
   el.className = "card" + (c.check ? " done" : "") + (isStory ? " story" : "") + (notMerged ? " unmerged" : "");
   // Finished and waiting for you to review, merge and squash: outlined until it is in Done.
-  const forReview = !plain && ready !== null && !isDoneCol(sec.name);
-  el.className += cardLook(job, forReview);
-  const readyHTML = forReview ? `<div class="ready-note"><span class="ready-label">✔ Ready for review</span>${ready ? inline(ready) : ""}</div>` : "";
+  const { parked, noted, forReview } = cardStance(plain, ready, sec.name);
+  el.className += cardLook(job, forReview) + (parked ? " parked" : "");
+  const readyHTML = noted ? `<div class="ready-note"><span class="ready-label">✔ Ready for review</span>${ready ? inline(ready) : ""}</div>` : "";
   el.draggable = true; el.dataset.id = c.id;
   if (notMerged) el.title = `Done, but not merged into ${base || STORE_TRUNK} yet: ` + notMerged.join(", ");
   const check = c.check !== null ? `<span class="check${c.check ? " on" : ""}" data-act="toggle">${c.check ? "✓" : ""}</span>` : "";
@@ -3164,11 +3296,11 @@ function renderCard(c, sec) {
   // Every sub-task ticked isn't done while its session still runs the gates: the bar says so
   // until the tile has its Ready for review line.
   const gates = !kids.length && session && subs.length && done === subs.length && !readyHTML && isPickupColumn(sec.name);
-  const counts = [kids.length ? kidCount(kids) : "", subs.length ? `${done}/${subs.length} sub-tasks` : "", gates ? "tests and review to go" : forReview ? "ready for review" : ""].filter(Boolean).join(" · ");
+  const counts = [kids.length ? kidCount(kids) : "", subs.length ? `${done}/${subs.length} sub-tasks` : "", gates ? "tests and review to go" : noted ? "ready for review" : ""].filter(Boolean).join(" · ");
   el.innerHTML = `<div class="kind">${kids.length ? "Master story" : "Story"}</div><div class="title">${inline(title)}</div>${blockerRowsHTML(key, renderIndex)}
     ${about ? `<div class="desc">${inline(about)}</div>` : ""}
     ${readyHTML}${plain ? "" : sessionHTML(session, key) + mergeAllHTML(key, base)}
-    <div class="progress${gates ? " gates" : forReview ? " review" : ""}" data-count="${bar.n}/${bar.of}" title="${bar.n} of ${bar.of} ${bar.what} done${gates ? ", but not ready for review yet: its tests and review are still to finish" : forReview ? ", and ready for review" : ""}"><span style="width:${(100 * bar.n / bar.of).toFixed(0)}%"></span></div>
+    <div class="progress${gates ? " gates" : noted ? " review" : ""}" data-count="${bar.n}/${bar.of}" title="${bar.n} of ${bar.of} ${bar.what} done${gates ? ", but not ready for review yet: its tests and review are still to finish" : noted ? ", and ready for review" : ""}"><span style="width:${(100 * bar.n / bar.of).toFixed(0)}%"></span></div>
     <div class="meta">${check}${keyTag}<button class="expand" data-act="expand">${open ? "▾" : "▸"} ${counts}</button></div>
     ${open && folded.length ? `<div class="fold"></div>` : ""}
     ${open ? `<ul class="subs kids">${kidsHTML(away)}${subs.map(x => `<li class="${x.done ? "done" : ""}">
@@ -3438,6 +3570,7 @@ boardEl.addEventListener("drop", e => {
     let index = nextEl ? sec.cards.findIndex(c => c.id == nextEl.dataset.id) : sec.cards.length;
     if (colSort !== "file" && findCard(dragging.id).s === sec) flash("Columns are sorted, so a move within a column only shows in Board order.");
     const from = findCard(dragging.id);
+    if (from.s !== sec && dropAsksToMerge(pickupFor(cardKey(from.c)), from.s.name, sec.name, file, pickups.enabled, cardKey(from.c))) { endDrag(); return askToMerge(from, sec, index); }
     moveCard(dragging.id, sec, index);
     if (from.s !== sec) { endDrag(); return movedColumn(from.c, sec, from.s, from.i); }
   } else {
@@ -3449,6 +3582,18 @@ boardEl.addEventListener("drop", e => {
   }
   endDrag(); changed();
 });
+// A tile dropped on Done that isn't merged: ask whether to merge it. Merge sends the reply the card's boxes send and leaves the
+// tile where it is (its session moves it to Done when the merge lands); Just move it does the move the drop would have done.
+async function askToMerge(from, sec, index) {
+  const key = cardKey(from.c), parts = storyParts(from.c, from.s.name), into = parts.base || STORE_TRUNK;
+  const box = (id, label) => `<label><input type="checkbox" data-ask-step="${id}"> ${label}</label>`;
+  const r = await ask({ title: `Merge ${key}?`, ok: "Merge", alt: "Just move it",
+    body: [`${esc(key)} isn't merged into ${esc(into)}. Merge it now?`, `<span class="reply-steps">${box("squash", "Squash")} ${box("push", "Push")}</span>`] });
+  if (r === "alt") { moveCard(from.c.id, sec, index); return movedColumn(from.c, sec, from.s, from.i); }
+  if (r !== "ok") return render();
+  const ticked = [...$("#askBody").querySelectorAll("input[data-ask-step]:checked")].map(b => b.dataset.askStep);
+  await sendMerge(key, ["squash", "merge", "push"].filter(s => s === "merge" || ticked.includes(s)));
+}
 function endDrag() { ph?.remove(); ph = null; boardEl.querySelectorAll(".drop").forEach(el => el.classList.remove("over")); dragging?.el.classList.remove("dragging"); dragging = null; }
 
 // Tiles move between the Build and Plan boards: the server says where this board's tiles can go
@@ -3509,6 +3654,13 @@ function clearButtons(sec) {
   const undo = lastClear && lastClear.board === file && lastClear.column === sec.name;
   return (undo ? `<button class="col-clear" data-act="unclear" title="Bring back the ${lastClear.count} tiles the last Clear archived">Undo</button>` : "")
     + (sec.cards.length ? `<button class="col-clear" data-act="clearcol" title="Archive every tile in this column">Clear</button>` : "");
+}
+// Rebase all, in a Parked column's header: while it has a tile with a session line.
+function parkedButtons(sec) {
+  if (file.includes("/") || readonly || file !== PICKUP_BOARD || !pickups.enabled || !isParkedCol(sec.name)) return "";
+  if (!sec.cards.some(c => storyParts(c, sec.name).session)) return "";
+  const busy = sec.cards.some(c => parkedBusy(cardKey(c)));
+  return `<button class="col-clear${busy ? " busy" : ""}" data-act="rebase-all"${busy ? " disabled" : ""} title="Rebase every parked story's branch onto its trunk now, one at a time, in the background">Rebase all</button>`;
 }
 // POST the board as it reads now to one of the server's board actions. Returns the reply once
 // it is adopted and shown, or null (said why) when nothing was done.
@@ -3778,8 +3930,11 @@ boardEl.addEventListener("click", e => {
   if (e.target.closest(".session-reply")) {  // typing, ticking or folding the message box doesn't open the tile
     e.stopPropagation();
     noteReplyToggle(e);
+    const box = e.target.closest("input[data-step=merge]"), squash = box?.closest(".reply-steps")?.querySelector("input[data-step=squash][data-parked]");
+    if (squash) { squash.disabled = !box.checked; if (!box.checked) squash.checked = false; }
     if (act === "reply") sendReply(e.target.closest(".session-reply"));
     if (act === "close-story") sendReply(e.target.closest(".session-reply"), ["close"]);
+    if (act === "park") parkStory(e.target.closest("[data-key]").dataset.key);  // Park sits in the reply row
     return;
   }
   if (act === "open") { e.stopPropagation(); return; }  // a plan link opens in a new tab (target=_blank); don't open the tile
@@ -3789,6 +3944,9 @@ boardEl.addEventListener("click", e => {
   if (act === "continue") { e.stopPropagation(); return continuePickup(e.target.closest("[data-key]").dataset.key); }
   if (act === "pause") { e.stopPropagation(); return pausePickup(e.target.closest("[data-key]").dataset.key); }
   if (act === "status") { e.stopPropagation(); return refreshStatus(e.target.closest("[data-key]").dataset.key); }
+  if (act === "rebase") { e.stopPropagation(); return rebaseParked(e.target.closest("[data-key]").dataset.key); }
+  if (act === "rebase-all") { e.stopPropagation(); return rebaseAllParked(); }
+  if (act === "resolve") { e.stopPropagation(); return resolveParked(e.target.closest("[data-key]").dataset.key); }
   if (act === "hidewhy") { e.stopPropagation(); try { localStorage.setItem(HINT_KEY(), pickups.why); } catch {} return render(); }
   if (e.target.closest(".session") && String(getSelection())) return;  // selecting the session's text isn't a click on the tile
   if (act === "queue") { e.stopPropagation(); return queuePickup(e.target.closest("[data-key]").dataset.key); }
@@ -3840,11 +3998,12 @@ boardEl.addEventListener("click", e => {
 // on OK, false (or null) on Cancel or Escape. body: paragraphs of HTML; a "note" is a muted last
 // one. input: {label, value, type, min, max} asks for a value. danger: the OK button is red.
 const askDlg = $("#askDlg");
-function ask({ title, body = [], note = "", ok = "OK", cancel = "Cancel", danger = false, input = null }) {
+function ask({ title, body = [], note = "", ok = "OK", cancel = "Cancel", alt = "", danger = false, input = null }) {
   $("#askTitle").textContent = title;
   $("#askBody").innerHTML = [].concat(body).filter(Boolean).map(p => `<p>${p}</p>`).join("") + (note ? `<p class="ask-note">${note}</p>` : "");
   $("#askOk").textContent = ok; $("#askCancel").textContent = cancel;
   $("#askOk").classList.toggle("danger", danger);
+  $("#askAlt").hidden = !alt; $("#askAlt").textContent = alt;
   const field = $("#askInput");
   $("#askField").hidden = !input;
   if (input) {
@@ -3858,6 +4017,7 @@ function ask({ title, body = [], note = "", ok = "OK", cancel = "Cancel", danger
   if (input) { field.focus(); field.select(); } else $("#askOk").focus();
   return new Promise(done => askDlg.addEventListener("close", () => {
     const yes = askDlg.returnValue === "ok";
+    if (alt) return done(askDlg.returnValue);  // "ok", "alt" or "cancel"
     done(input ? (yes ? field.value : null) : yes);
   }, { once: true }));
 }
@@ -3867,7 +4027,7 @@ function ask({ title, body = [], note = "", ok = "OK", cancel = "Cancel", danger
 // only when what it shows has changed, so where you are looking and what is in focus stay put.
 try { if (localStorage.getItem("board.view") === "map") viewMode = "map"; } catch {}
 const MAP_HUES = ["#e5677f", "#2fa89f", "#d9952b", "#6f8cf5", "#a56ee8", "#3fa7d6", "#7fb347", "#e07b4f"];
-const MAP_WHERE = { backlog: "Plan", planned: "To build", flight: "In flight", done: "Done" };
+const MAP_WHERE = { backlog: "Plan", planned: "To build", flight: "In flight", parked: "Parked", done: "Done" };
 const sm = { graph: null, lay: null, laySig: "", sig: "", at: new Map(), els: new Map(), hubs: new Map(), regions: new Map(), edges: [],
   hue: new Map(), cam: null, focus: null, trail: [], scope: "", drag: null,
   // Filing: the selected keys, the re-file drag in progress, what Undo sends back, whether a
@@ -3950,6 +4110,7 @@ function drawMap(q, only) {  // q: the filter box's words; only: the keys the st
       else if (f > 0) svgEl("path", { class: "m-ring", d: `M0,${-R} A${R},${R} 0 ${f > .5 ? 1 : 0} 1 ${Math.cos(end) * R},${Math.sin(end) * R}` }, g);
     }
     svgEl("circle", { class: "m-dot", r: rad }, g);
+    if (n.where === "parked") svgEl("circle", { class: "m-park-ring", r: rad + 4 }, g);  // a dashed ring, so parked shows by shape as well as colour
     if (master) {
       svgEl("text", { class: "m-title", y: -(sm.lay.hubs.get(n.key).R - 14) - 9, "text-anchor": "middle" }, g).textContent = cutTo(n.title, 34);
       svgEl("text", { class: "m-num", y: 3.5, "text-anchor": "middle" }, g).textContent = num;
@@ -3975,7 +4136,7 @@ function drawMap(q, only) {  // q: the filter box's words; only: the keys the st
   $("#mapMasters").innerHTML = (group("Moving", masters.filter(r => r.moving && !finished(r))) + group("Not started", masters.filter(r => !r.moving && !finished(r))) + group("Finished", masters.filter(finished)))
     || `<h2>Masters</h2><p class="m-text">No story has sub-stories yet. A tile that says "Part of ${esc(KEY)}-12" becomes a sub-story of ${esc(KEY)}-12.</p>`;
   const dot = (v, label, extra = "") => `<span><i style="--dom:var(${v})${extra}"></i>${label}</span>`;
-  $("#mapLegend").innerHTML = dot("--m-backlog", "Plan") + dot("--m-planned", "To build") + dot("--m-flight", "In flight") + dot("--m-done", "Done", ";opacity:.55") + dot("--m-need", "Needs you")
+  $("#mapLegend").innerHTML = dot("--m-backlog", "Plan") + dot("--m-planned", "To build") + dot("--m-flight", "In flight") + dot("--m-parked", "Parked", ";outline:1.5px dashed var(--dom);outline-offset:2px;margin-right:9px") + dot("--m-done", "Done", ";opacity:.55") + dot("--m-need", "Needs you")
     + `<span><svg width="16" height="16"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--line)" stroke-width="3"/><path d="M8 2 A6 6 0 0 1 14 8" fill="none" stroke="var(--m-done)" stroke-width="3"/></svg>Sub-stories done</span>`
     + `<span><svg width="16" height="16"><circle cx="8" cy="8" r="3" fill="var(--muted)"/><circle cx="8" cy="8" r="6.5" fill="none" stroke="var(--muted)" opacity=".6"/></svg>Next up</span>`
     + `<span><svg width="24" height="10"><path d="M1 5 H23" stroke="var(--accent)" stroke-width="1.4" stroke-dasharray="3 4"/></svg>Mentions</span>`
@@ -4103,7 +4264,7 @@ function mapGo(key, { remember = true, move = true } = {}) {
   const words = here ? [splitCard(here.c.text).desc, ...here.c.body.map(l => l.trim()).filter(l => l && !/^[-*] \[/.test(l) && !/^(part of|claude session|copilot session|antigravity session|status:|handoff:|model:|tests:|base:|repos:|domain:)/i.test(l))].filter(Boolean).join(" ") : "";
   mapPanel.innerHTML = `<button type="button" class="m-close" data-close title="Back to the whole map" aria-label="Close">×</button>
     <div class="m-key">${n.key}</div><h3>${esc(n.title)}</h3>
-    <span class="m-chip" style="color:var(--m-${n.where})">${MAP_WHERE[n.where]}</span>${state ? `<span class="m-chip">${state[1]} ${state[2]}</span>` : ""}<span class="m-chip">${esc(n.column)}</span>${n.domain ? `<span class="m-chip" style="color:${sm.hue.get(n.domain) || "inherit"}">${esc(n.domain)}</span>` : ""}
+    <span class="m-chip" style="color:var(--m-${n.where})">${MAP_WHERE[n.where]}</span>${state && n.state !== n.where ? `<span class="m-chip">${state[1]} ${state[2]}</span>` : ""}<span class="m-chip">${esc(n.column)}</span>${n.domain ? `<span class="m-chip" style="color:${sm.hue.get(n.domain) || "inherit"}">${esc(n.domain)}</span>` : ""}
     ${n.allKids ? `<div class="m-bar" style="margin-top:8px"><span style="width:${100 * n.doneKids / n.allKids}%"></span></div><div class="m-text" style="margin-top:4px">${n.doneKids} of ${n.allKids} sub-stories done</div>` : ""}
     ${words ? `<p class="m-text">${esc(cutTo(words, 420))}</p>` : ""}
     <button type="button" class="m-open" data-open="${n.key}" title="Open this story's tile on its board">Open tile</button>
@@ -4910,7 +5071,7 @@ async function sendDraft(body) {
     const r = await fetch(`/api/draft?file=${encodeURIComponent(file)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key, ...body }) });
     const j = await r.json();
     if (!r.ok) return flash((body.stop ? "Stop failed: " : "Draft failed: ") + (j.error || r.status));
-    pickups = { enabled: j.enabled, why: j.why ?? null, jobs: j.jobs, blocked: j.blocked ?? pickups.blocked, drafts: j.drafts, draftsOff: j.draftsOff ?? null, organize: j.organize ?? null, split: j.split ?? null, merges: j.merges ?? null };
+    pickups = { enabled: j.enabled, why: j.why ?? null, jobs: j.jobs, blocked: j.blocked ?? pickups.blocked, drafts: j.drafts, draftsOff: j.draftsOff ?? null, organize: j.organize ?? null, split: j.split ?? null, merges: j.merges ?? null, parked: j.parked ?? {} };
     if (!body.stop) { againOpen.delete(key); delete draftNotes[key]; }
     render();
   } catch { flash("Draft failed: server down?"); }
@@ -5347,7 +5508,7 @@ const pickupId = job => `${job.key}@${job.at}`;
 async function postPickup(body, failed = `${AGENT} wasn't started`) {
   const r = await fetch("/api/pickup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json();
-  if (j.jobs) { pickups = { enabled: j.enabled, why: j.why ?? null, jobs: j.jobs, blocked: j.blocked ?? pickups.blocked, drafts: j.drafts, draftsOff: j.draftsOff ?? null, boards: j.boards, renaming: j.renaming ?? null, organize: j.organize ?? null, split: j.split ?? null, merges: j.merges ?? null }; render(); }
+  if (j.jobs) { pickups = { enabled: j.enabled, why: j.why ?? null, jobs: j.jobs, blocked: j.blocked ?? pickups.blocked, drafts: j.drafts, draftsOff: j.draftsOff ?? null, boards: j.boards, renaming: j.renaming ?? null, organize: j.organize ?? null, split: j.split ?? null, merges: j.merges ?? null, parked: j.parked ?? {} }; render(); }
   return r.ok ? j : (flash(`${failed}: ` + (j.error || r.status)), null);
 }
 const startPickup = key => postPickup({ key });
@@ -5364,15 +5525,22 @@ async function restartPickup(key) {
 function replyOf(form) {
   return { text: form.querySelector("textarea").value, steps: [...form.querySelectorAll("input[data-step]:checked")].map(b => b.dataset.step) };
 }
+// A reply into a story's session: the text and steps are posted and said. Returns the reply, or null (said why).
+async function postReply(key, text, steps) {
+  setStatus(`Sending to ${AGENT} on ${key}…`);
+  const j = await postPickup({ key, reply: text, steps }, "Not sent").catch(() => (flash("Not sent: server down?"), null));
+  if (j) flash(`Sent to ${AGENT} on ${key}` + (steps.length ? ` (${steps.join(", ")})` : "") + ".");
+  setStatus(j ? "Sent to " + key : "Not sent", !j);
+  return j;
+}
 // The reply box's Send: what was typed, and the steps ticked (or only, as Close gives), go into the same conversation.
 async function sendReply(form, only) {
   const key = form.dataset.key, reply = replyOf(form), text = reply.text.trim(), steps = only || reply.steps;
   if (!text && !steps.length) return flash(`Type a reply to send to ${AGENT}, or tick what to do.`);
-  setStatus(`Sending to ${AGENT} on ${key}…`);
-  const j = await postPickup({ key, reply: text, steps }, "Not sent").catch(() => (flash("Not sent: server down?"), null));
-  if (j) { delete replyDrafts[key]; replyOpen.delete(key); render(); if (dlg.open && dlg.dataset.mode === "view") setCardMode("view"); flash(`Sent to ${AGENT} on ${key}` + (steps.length ? ` (${steps.join(", ")})` : "") + "."); }
-  setStatus(j ? "Sent to " + key : "Not sent", !j);
+  if (await postReply(key, text, steps)) { delete replyDrafts[key]; replyOpen.delete(key); render(); if (dlg.open && dlg.dataset.mode === "view") setCardMode("view"); }
 }
+// Merge a story from a drop on Done: the reply the card's boxes send, with these steps and no message.
+const sendMerge = (key, steps) => postReply(key, "", steps);
 // Merge finished sub-stories (pickup.py: merge_finished): the server sends the first its merge now, and the rest in turn.
 async function mergeAll(key) {
   const steps = mergeAllSteps[key] || [];
@@ -5446,6 +5614,40 @@ async function continuePickup(key) {
   else if (job?.state === "failed") flash(`${AGENT} couldn't be woken on ${key}: ${job.error}`);
   setStatus(j ? "Continued " + key : "Not continued", !j);
 }
+// The Rebase, Rebase all, Resolve and Park buttons of a parked story. The rebase runs after the request returns, so
+// the keys it names show busy (rebaseBusy) until the poll shows the server has looked at them.
+// marks: each key's parkedMarks as they were at `from` (ms), the moment the request was sent (none: as they are now); the wait runs from then.
+function markRebasing(keys, marks, from = Date.now()) {
+  for (const k of keys) rebaseBusy.set(k, { until: from + REBASE_WAIT_MS, was: marks ? marks.get(k) ?? "" : parkedMarks(k) });  // a key the marks lack had no entry when the request was sent
+  setTimeout(render, Math.max(0, from + REBASE_WAIT_MS - Date.now()) + 500);
+}
+async function rebaseParked(key) {
+  markRebasing([key]); render();
+  const j = await postPickup({ key, rebase: true }, "Not rebased").catch(() => (flash("Rebase failed: server down?"), null));
+  if (!j) { rebaseBusy.delete(key); render(); }
+  setStatus(j ? "Rebasing " + key : "Not rebased", !j);
+}
+async function rebaseAllParked() {
+  const from = Date.now(), marks = new Map(Object.keys(pickups.parked || {}).map(k => [k, parkedMarks(k)]));  // taken before the reply, which may be slow
+  const j = await postPickup({ rebaseAll: true }, "Not rebased").catch(() => (flash("Rebase failed: server down?"), null));
+  if (j) { markRebasing(j.rebasing || [], marks, from); render(); }
+  setStatus(j ? `Rebasing ${(j.rebasing || []).length} parked ${(j.rebasing || []).length === 1 ? "story" : "stories"}` : "Not rebased", !j);
+}
+async function resolveParked(key) {
+  const j = await postPickup({ key, resolve: true }, "Not sent").catch(() => (flash("Resolve failed: server down?"), null));
+  if (j) flash(`${AGENT} is rebasing ${key} and resolving the conflicts. It stops without merging.`);
+  setStatus(j ? "Asked " + key + " to resolve" : "Not sent", !j);
+}
+// Park: the story's tile moves to the top of the Parked column, and is saved as a drag there is.
+async function parkStory(key) {
+  const f = findCardByKey(key);
+  if (!f) return;
+  const { c: card, i } = f, fromId = f.s.id;
+  doc = withParkedColumn(doc, key);
+  const toSec = doc.sections.find(s => s.cards.includes(card));
+  await movedColumn(card, toSec, doc.sections.find(s => s.id === fromId), i);
+  setStatus("Parked " + key);
+}
 // The Status button: the server checks the story's session and branch now and writes what it
 // finds under the tile's session line. An opened tile stays open and shows it under the session block.
 async function refreshStatus(key) {
@@ -5505,6 +5707,7 @@ async function pollPickups() {
   }
   const changed = JSON.stringify(next) !== JSON.stringify(pickups), first = !pickupsLoaded;
   const before = editing && dlg.open ? JSON.stringify(draftOf(cardKey(editing.card))) : "";
+  next.parked ??= {};  // an older server sends none
   pickups = next;
   organizeDraw();
   splitDraw();

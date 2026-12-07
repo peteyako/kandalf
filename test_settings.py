@@ -118,6 +118,18 @@ class Settings(unittest.TestCase):
         self.assertEqual(s.parallel, 2)
         self.assertEqual(len(lines), 2)
 
+    def test_parked_rebase_defaults_to_ten_and_takes_zero(self):
+        s = self.store({})
+        v = settings.view(s)
+        self.assertEqual((s.parked_rebase, v["defaults"]["parkedRebase"], v["effective"]["parkedRebase"]), (10, 10, 10))
+        settings.apply(s, {"parkedRebase": 0})
+        self.assertEqual((self.on_disk()["parkedRebase"], s.parked_rebase), (0, 0))
+        settings.apply(s, {"parkedRebase": None})
+        self.assertEqual(s.parked_rebase, 10)
+        with self.assertRaises(settings.SettingsError):
+            settings.apply(s, {"parkedRebase": -1})
+        self.assertEqual(self.store({"parkedRebase": -5}).parked_rebase, 0)
+
     def test_null_resets_a_setting_to_its_default(self):
         s = self.store({"parallel": 4})
         settings.apply(s, {"parallel": None})
