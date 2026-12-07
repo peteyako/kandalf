@@ -2010,7 +2010,7 @@ function mergeAllHTML(key, base) {
     : "";
   return `<div class="merge-all" data-key="${key}">${finished}${button}${left}</div>`;
 }
-function replyHTML(job, extra = "") {
+function replyHTML(job) {
   const draft = replyDrafts[job.key] || { text: "", steps: [] };
   const atWork = canDo(job, "pause");
   const open = wantsReply(job) || replyOpen.has(job.key) || !!draft.text || draft.steps.length > 0;
@@ -2042,7 +2042,7 @@ function replyHTML(job, extra = "") {
       <div class="reply-body"><div class="log-head"><span>What the session said and ran, newest last</span><a href="/log?key=${job.key}" target="_blank" data-act="open" title="Open this log in a window of its own">↗ window</a></div>
       <pre class="session-log" data-log="${job.key}" tabindex="0">${esc(logTexts[job.key] ?? "Loading the log…")}</pre>
       <textarea data-reply="${job.key}" rows="2" placeholder="${esc(hint)} (⌘↵ sends)">${esc(draft.text)}</textarea>
-      <div class="reply-row">${steps}${extra}<button type="button" data-act="reply" data-key="${job.key}" title="${esc(`Send this into the same ${AGENT} conversation; it gets back to work`)}">${send}</button></div></div></details>`;
+      <div class="reply-row">${steps}<button type="button" data-act="reply" data-key="${job.key}" title="${esc(`Send this into the same ${AGENT} conversation; it gets back to work`)}">${send}</button></div></div></details>`;
 }
 // Opening or folding a box by its chevron is remembered (replyOpen) across redraws, and an
 // opened one loads its log at once.
@@ -2081,18 +2081,18 @@ function sessionHTML(session, key) {
   const parked = parkedHere(key);
   const removed = parked && job?.state === "paused" && !job.adopted;  // a parked story at rest has no session left to attach to, unless the board left it alone
   const home = key ? findCardByKey(key) : undefined;
-  // Park sits beside the review boxes of a finished story still in flight.
-  const park = !!home && pickups.enabled && file === PICKUP_BOARD && isPickupColumn(home.s.name) && storyParts(home.c, home.s.name).ready !== null && !canDo(job, "pause");
+  // Park sits with the session's buttons of any story in flight: one at work is stopped with a handoff when it is parked.
+  const park = !!home && pickups.enabled && file === PICKUP_BOARD && isPickupColumn(home.s.name);
   return `<div class="session${look}"><div class="session-top">
       <span class="session-id">${agentIcon()} ${AGENT} session <code>${session.id}</code></span>
       ${state ? `<span class="session-state s-${stateClass}">${state}</span>` : ""}<span class="session-acts">
       ${removed ? "" : `<button type="button" data-act="copy" data-copy="${attach}" title="Copy the command that opens this session: ${attach}">Copy attach</button>`}
       ${key ? `<button type="button" data-act="status" data-key="${key}"${statusBusy.has(key) ? ' class="busy" disabled' : ""} title="Check this session and its branch now, and write what is found as the story's status"><span class="spin">⟳</span> Status</button>` : ""}
-      ${job && !away ? wakeButton(job) : ""}</span></div>
+      ${job && !away ? wakeButton(job) : ""}${park ? parkButton(key) : ""}</span></div>
     ${away ? `<div class="session-ask">${parked ? parkedNote(job) : "⏸ Paused: its handoff is on the tile. Move it back to In flight to have a new session carry on."}</div>` : ""}
     ${waiting ? `<div class="session-ask">⏸ Waiting for your input: ${WAITING[job.waiting] || "it stopped"}. Answer below, or open it (Copy attach).</div>` : ""}
     ${parked ? parkedHTML(key, job) : ""}
-    ${canMessage(job) ? replyHTML(job, park ? parkButton(key) : "") : ""}
+    ${canMessage(job) ? replyHTML(job) : ""}
     ${session.rest ? `<div class="session-rest">${inline(session.rest)}</div>` : ""}</div>`;
 }
 // What a parked card at rest says: its handoff is on the tile and its session removed, or, for a session the board
@@ -2100,7 +2100,7 @@ function sessionHTML(session, key) {
 const parkedNote = job => (job.adopted ? "⏸ Parked: its session was left as it is."
   : `⏸ Parked: its handoff is on the tile and its session ${job.retired ? "was" : "is being"} removed.`)
   + " Merge or message it from here, or move it back to In flight to carry on.";
-const parkButton = key => `<button type="button" data-act="park" data-key="${key}" title="Put this story in the Parked column, to wait there for its merge. Its session and branch stay, and the server keeps the branch on its trunk.">Park</button>`;
+const parkButton = key => `<button type="button" data-act="park" data-key="${key}" title="Put this story in the Parked column, to wait there for its merge. Its session writes a handoff and is removed, its branch and worktree stay, and the server keeps the branch on its trunk.">Park</button>`;
 // What a parked card says under its session line: where each repo's branch stands, with Resolve on a line that
 // conflicts, and Rebase. Neither button works while a parked job doesn't take rebase (jobView): its session is at
 // work, writing its handoff or told to merge. A tile with no parked job takes them, as the server's route does.
@@ -3934,7 +3934,6 @@ boardEl.addEventListener("click", e => {
     if (squash) { squash.disabled = !box.checked; if (!box.checked) squash.checked = false; }
     if (act === "reply") sendReply(e.target.closest(".session-reply"));
     if (act === "close-story") sendReply(e.target.closest(".session-reply"), ["close"]);
-    if (act === "park") parkStory(e.target.closest("[data-key]").dataset.key);  // Park sits in the reply row
     return;
   }
   if (act === "open") { e.stopPropagation(); return; }  // a plan link opens in a new tab (target=_blank); don't open the tile
@@ -3943,6 +3942,7 @@ boardEl.addEventListener("click", e => {
   if (act === "restart") { e.stopPropagation(); return restartPickup(e.target.closest("[data-key]").dataset.key); }
   if (act === "continue") { e.stopPropagation(); return continuePickup(e.target.closest("[data-key]").dataset.key); }
   if (act === "pause") { e.stopPropagation(); return pausePickup(e.target.closest("[data-key]").dataset.key); }
+  if (act === "park") { e.stopPropagation(); return parkStory(e.target.closest("[data-key]").dataset.key); }
   if (act === "status") { e.stopPropagation(); return refreshStatus(e.target.closest("[data-key]").dataset.key); }
   if (act === "rebase") { e.stopPropagation(); return rebaseParked(e.target.closest("[data-key]").dataset.key); }
   if (act === "rebase-all") { e.stopPropagation(); return rebaseAllParked(); }

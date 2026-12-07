@@ -2301,12 +2301,19 @@ test("a parked line says nothing for a result it doesn't know, and no null for a
   assert.equal(page.parkedLine(null, entry({ result: "new-thing" }), "dev", PARKED_NOW), "");
   assert.equal(page.parkedLine(null, entry({ result: "failed", why: null }), "dev", PARKED_NOW), "not rebased");
 });
-test("Park shows only on a finished story in flight that is not at work", () => {
-  const flight = job => {
-    page.open("build.md", "## In flight\n\n- [ ] PLN-1 **One.**\n  Claude session `s1`: `claude attach s1`.\n  Ready for review: yes.\n");
-    page.setPickups([{ key: "PLN-1", title: "One", id: "s1", ready: true, ...job }]);
+test("Park shows beside the session's buttons of any story in flight, at work or not, ready or not", () => {
+  const flight = (job, { ready = true, enabled = true, column = "In flight" } = {}) => {
+    page.open("build.md", `## ${column}\n\n- [ ] PLN-1 **One.**\n  Claude session \`s1\`: \`claude attach s1\`.\n${ready ? "  Ready for review: yes.\n" : ""}`);
+    page.setPickups([{ key: "PLN-1", title: "One", id: "s1", ready, ...job }], undefined, enabled);
     return page.sessionHTML({ id: "s1", rest: "" }, "PLN-1");
   };
-  assert.ok(flight({ state: "idle" }).includes('data-act="park"'));
-  assert.ok(!flight({ state: "started" }).includes('data-act="park"'));
+  const inActs = html => /<span class="session-acts">[\s\S]*?data-act="park"[\s\S]*?<\/span><\/div>/.test(html);
+  assert.ok(inActs(flight({ state: "idle" })));
+  assert.ok(inActs(flight({ state: "started" })));                    // a session at work has no message row, and still has Park
+  assert.ok(inActs(flight({ state: "idle" }, { ready: false })));     // a story set aside before it is ready
+  assert.ok(inActs(flight({ state: "paused" }, { ready: false })));
+  assert.equal(flight({ state: "idle" }).match(/data-act="park"/g).length, 1);
+  assert.ok(!flight({ state: "idle" }, { enabled: false }).includes('data-act="park"'));
+  assert.ok(!flight({ state: "paused", parked: true }, { column: "Parked" }).includes('data-act="park"'));
+  assert.ok(!flight({ state: "idle" }, { column: "Done" }).includes('data-act="park"'));
 });
