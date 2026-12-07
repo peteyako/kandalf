@@ -1178,18 +1178,74 @@ class PushTest(LookCase):
         bare = self.origin()
         wt, store, snap = parked_one(self)
         self.look(store, snap)
-        other = self.cut(self.app, "other", "elsewhere", self.head(wt))
-        commit(other, "e.txt", "theirs\n", "someone else's commit")
-        git(other, "push", "-q", str(bare), "HEAD:refs/heads/pln-01-x")  # not through origin: the tracking ref stays behind
-        theirs = self.there(bare)
+        ours = self.head(wt)
+        theirs = self.someone_pushes(bare, ours)
         commit(self.app, "d.txt", "more trunk\n")
         got = self.look(store, snap)["PLN-01"]["app"]
-        self.assertEqual((got["result"], got["pushed"]), ("rebased", None))
-        self.assertTrue(got["unpushed"])
+        self.assertEqual((got["result"], got["pushed"]), ("rebased", ours))  # what the board last pushed, not the branch as it is now
+        self.assertEqual(got["unpushed"], "its branch on origin has commits the board did not push there")
         self.assertEqual(self.there(bare), theirs)
         said = len(self.said)
         self.look(store, snap)
         self.assertEqual((self.there(bare), len(self.said)), (theirs, said))  # tried again, said once
+
+    def someone_pushes(self, bare, onto):
+        """Another clone pushes a commit of its own onto the remote's branch; this repo's remote-tracking ref stays behind."""
+        other = self.cut(self.app, "other", "elsewhere", onto)
+        commit(other, "e.txt", "theirs\n", "someone else's commit")
+        git(other, "push", "-q", str(bare), "HEAD:refs/heads/pln-01-x")
+        return self.there(bare)
+
+    def test_a_fetch_of_someone_elses_commits_does_not_let_a_rebased_branch_replace_them(self):
+        bare = self.origin()
+        wt, store, snap = parked_one(self)
+        self.look(store, snap)
+        theirs = self.someone_pushes(bare, self.head(wt))
+        git(self.app, "fetch", "-q", "origin")  # the remote-tracking ref now names their commit
+        self.assertEqual(git(self.app, "rev-parse", "refs/remotes/origin/pln-01-x").stdout.strip(), theirs)
+        commit(self.app, "d.txt", "more trunk\n")
+        got = self.look(store, snap)["PLN-01"]["app"]
+        self.assertEqual((got["result"], self.there(bare)), ("rebased", theirs))
+        self.assertTrue(got["unpushed"])
+
+    def test_a_branch_behind_what_the_remote_has_is_not_pushed_over_it_when_first_parked(self):
+        bare = self.origin()
+        wt, store, snap = parked_one(self, trunk_moves=False)
+        git(wt, "push", "-q", "origin", "pln-01-x")  # the story's own session pushed it before it was parked
+        theirs = self.someone_pushes(bare, self.head(wt))
+        git(self.app, "fetch", "-q", "origin")
+        commit(self.app, "c.txt", "trunk\n")
+        got = self.look(store, snap)["PLN-01"]["app"]
+        self.assertEqual((got["result"], got["pushed"], self.there(bare)), ("rebased", None, theirs))
+        self.assertTrue(got["unpushed"])
+
+    def test_a_branch_ahead_of_what_the_remote_has_is_pushed_though_the_board_never_pushed_it(self):
+        bare = self.origin()
+        wt, store, snap = parked_one(self, trunk_moves=False)
+        git(wt, "push", "-q", "origin", "pln-01-x")
+        commit(wt, "f.txt", "more story\n", "more of the story")
+        got = self.look(store, snap)["PLN-01"]["app"]
+        self.assertEqual((got["pushed"], self.there(bare)), (self.head(wt), self.head(wt)))
+
+    def test_a_trunk_is_never_pushed(self):
+        bare = self.origin()
+        wt, store, snap = parked_one(self, trunk_moves=False)
+        tip = self.head(wt)
+        entry = {"result": "current", "tip": tip}
+        story = {"key": "PLN-01", "busy": False}
+        for cut in ({"name": "app", "worktree": wt, "branch": "pln-01-x", "trunk": "pln-01-x"},
+                    {"name": "app", "worktree": self.app, "branch": "main", "trunk": "dev"},
+                    {"name": "app", "worktree": wt, "branch": "refs/heads/pln-01-x", "trunk": "main"}):
+            parked._push(store, ledger.Ledger(store), story, cut, entry, self.said.append)
+        self.assertEqual((self.there(bare), self.there(bare, "main"), self.said), ("", "", []))
+
+    def test_a_repo_whose_remote_is_gone_forgets_what_was_pushed(self):
+        self.origin()
+        wt, store, snap = parked_one(self)
+        self.assertEqual(self.look(store, snap)["PLN-01"]["app"]["remote"], "origin")
+        git(self.app, "remote", "remove", "origin")
+        commit(self.app, "d.txt", "more trunk\n")
+        self.assertNotIn("remote", self.look(store, snap)["PLN-01"]["app"])
 
     def test_a_push_that_failed_is_tried_again_at_the_next_look_though_nothing_moved(self):
         bare = self.origin()

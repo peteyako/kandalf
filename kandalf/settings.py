@@ -60,8 +60,8 @@ EDITABLE = {
                              "behind its trunk. A rebase that conflicts is left as it was."},
     "parkedPush": {"kind": "bool", "section": "Git and commits", "label": "Push parked stories",
                    "help": "Push each parked story's branch to its repo's remote when the board looks at it, so the "
-                           "work is kept off this machine too. A branch the board rebased replaces the remote's, "
-                           "unless someone else pushed to it since."},
+                           "work is kept off this machine too. A branch the board rebased replaces only the board's own "
+                           "earlier push, never commits someone else pushed."},
 }
 
 # What each fact in the panel's About this store means; they are set in board.json.

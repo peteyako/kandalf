@@ -991,7 +991,7 @@ def tick(store, tiles, *, parked=(), sessions: Sessions = SESSIONS, snap=None) -
                     j.pop("unremoved", None)
                 elif j.get("unremoved") != why:  # said once, until the reason changes
                     j["unremoved"] = why
-                    log(f"{j['key']} session {j['id']} could not be removed, tried again at the next look: {why}")
+                    log(f"{j['key']} session {sid} could not be removed, tried again at the next look: {why}")
         _advance_merges(store, state, by_key, sessions, snap)
         return state
 
@@ -1685,7 +1685,8 @@ def tidy(store, tile_text: str, *, merged, job=None, sessions: Sessions = SESSIO
     if dirty:
         return [f"kept {held}: {' and '.join(dirty)}"]
     done = [f"closed session {session}"] if session and sessions.retire(session) else []  # first: it sits in the worktree
-    done += [f"closed session {sid}" for sid in (job or {}).get("earlier", ()) if sid != session and sessions.retire(sid)]
+    live = sessions.sessions() or {}  # a session this one replaced is closed too, unless the CLI still has it at work
+    done += [f"closed session {sid}" for sid in (job or {}).get("earlier", ()) if sid != session and live.get(sid) != "busy" and sessions.retire(sid)]
     for _, repo, path in cuts:
         at = f" in {repo.name}" if many else ""
         if (repo, path) in there:

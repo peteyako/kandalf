@@ -328,6 +328,9 @@ def _commit(worktree, ref):
     return _out(worktree, "rev-parse", "--verify", "--quiet", f"refs/heads/{ref}")
 
 
+PUSH_TIMEOUT = 120  # seconds one push may take, a pre-push hook of the repo's included
+
+
 def _remote_for(worktree: Path, branch: str):
     """The remote a parked branch is pushed to: the one its upstream names, else origin; None when
     the repo has neither."""
@@ -336,49 +339,82 @@ def _remote_for(worktree: Path, branch: str):
     return next((r for r in (named, "origin") if r and r != "." and r in has), None)
 
 
-def push_cut(worktree: Path, branch: str, tip: str, *, timeout: float = None) -> "dict | None":
+def _is_trunk(store, cut) -> bool:
+    """Whether a cut's branch is one the board never pushes: its own trunk, the store's, any
+    repo's, or a name that is no plain branch name."""
+    branch = cut["branch"]
+    trunks = {cut["trunk"], store.trunk, *(r.trunk for r in store.repos)}
+    return (not branch or branch in trunks or branch.startswith(("-", "heads/", "tags/", "remotes/", "refs/"))
+            or any(c in branch for c in ":^~ *?[\\"))
+
+
+def _why_unpushed(remote: str, got) -> str:
+    """Why a push was refused, from what git said: that the remote's branch has commits of its own,
+    else the remote's own refusal, else git's last line."""
+    lines = [l.strip() for l in (got.stderr or got.stdout or "").splitlines() if l.strip()]
+    if any("[rejected]" in l for l in lines):
+        return f"its branch on {remote} has commits the board did not push there"
+    return next((l for l in lines if "[remote rejected]" in l), lines[-1] if lines else f"git push ended with {got.returncode}")
+
+
+def push_cut(worktree: Path, branch: str, tip: str, *, sent: str = "", timeout: float = None) -> "dict | None":
     """Push the commit tip as the branch to its remote, so a parked story's work is kept off this
-    machine too. Returns {"remote", "pushed": tip or None, "unpushed": why or None}; None for a
-    repo with no remote. Nothing runs when the remote is known to have tip already. A branch the
-    board rebased replaces the remote's, but only where the remote still has what this repo last
-    saw there (--force-with-lease on its remote-tracking ref, or on there being none): a branch
-    someone else pushed to since is left as it is. Never fetches."""
+    machine too. sent: the commit the board itself last pushed there, if any. Returns {"remote",
+    "pushed": the commit the board last pushed (tip when this push went through, else sent as it
+    was), "unpushed": why not, or None}; None for a repo with no remote. Nothing runs when sent is
+    tip already.
+
+    The push is a plain one first, which the remote takes only as a fast-forward. When it is
+    refused, and the board pushed this branch before, it is forced on one condition the remote
+    itself checks: that its branch is still exactly the commit the board pushed
+    (--force-with-lease=<branch>:<sent>). So a branch the board rebased replaces its own earlier
+    push, and commits anyone else put on the remote's branch are never replaced, whatever this
+    repo has fetched: the remote-tracking ref is not asked. Never fetches, and never asks for a
+    password (no stdin, no prompt, ssh in batch mode unless the person set their own ssh command)."""
     worktree = Path(worktree)
     remote = _remote_for(worktree, branch)
     if not remote or not tip:
         return None
-    there = _out(worktree, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{branch}") or ""
-    if there == tip:
+    if sent == tip:
         return {"remote": remote, "pushed": tip, "unpushed": None}
+    limit = PUSH_TIMEOUT if timeout is None else timeout
+    env = {"LC_ALL": "C"}  # git's own words, which _why_unpushed reads
+    if not (os.environ.get("GIT_SSH_COMMAND") or os.environ.get("GIT_SSH") or _out(worktree, "config", "--get", "core.sshCommand")):
+        env["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes"
+    to = f"{tip}:refs/heads/{branch}"
     try:
-        got = _git(worktree, "push", f"--force-with-lease=refs/heads/{branch}:{there}", remote, f"{tip}:refs/heads/{branch}",
-                   timeout=pickup.PUSH_TIMEOUT if timeout is None else timeout)
+        got = _git(worktree, "push", remote, to, timeout=limit, env=env)
+        if got.returncode != 0 and sent and "[rejected]" in (got.stderr or ""):
+            got = _git(worktree, "push", f"--force-with-lease=refs/heads/{branch}:{sent}", remote, to, timeout=limit, env=env)
     except subprocess.TimeoutExpired:
-        return {"remote": remote, "pushed": None, "unpushed": f"{remote} did not answer"}
+        return {"remote": remote, "pushed": sent or None, "unpushed": f"the push to {remote} took longer than {int(limit)} seconds"}
     except OSError as exc:
-        return {"remote": remote, "pushed": None, "unpushed": str(exc) or type(exc).__name__}
+        return {"remote": remote, "pushed": sent or None, "unpushed": str(exc) or type(exc).__name__}
     if got.returncode == 0:
         return {"remote": remote, "pushed": tip, "unpushed": None}
-    return {"remote": remote, "pushed": None, "unpushed": _last_line(got.stderr) or f"git push ended with {got.returncode}"}
+    return {"remote": remote, "pushed": sent or None, "unpushed": _why_unpushed(remote, got)}
 
 
 def _push(store, led, story, cut, entry, log):
     """Push a cut's branch as the look left it, and remember the outcome on its entry: the branch
-    where it is now, rebased or not, of a story whose session is at rest. What was pushed is said
-    each time, why it could not be only when the reason changes."""
-    if not store.parked_push or story["busy"] or entry["result"] not in _REMEMBERED or not entry.get("tip"):
+    where it is now, rebased or not, of a story whose session is at rest. Never a trunk. What was
+    pushed is said each time, why it could not be only when the reason changes. A repo that has no
+    remote now loses what was remembered of one."""
+    if not store.parked_push or story["busy"] or entry["result"] not in _REMEMBERED or not entry.get("tip") or _is_trunk(store, cut):
         return
-    if entry.get("pushed") == entry["tip"]:
+    if entry.get("pushed") == entry["tip"] and not entry.get("unpushed"):
         return
     key, name = story["key"], cut["name"]
-    found = push_cut(cut["worktree"], cut["branch"], entry["tip"])
-    if found is None:
-        return
+    found = push_cut(cut["worktree"], cut["branch"], entry["tip"], sent=entry.get("pushed") or "")
     with led.change() as state:
         mine = state["parked"].get(key, {}).get(name)
         if mine is not None and mine.get("tip") == entry["tip"]:
-            mine.update(found)
-    if found["pushed"]:
+            for field in ("remote", "pushed", "unpushed"):
+                mine.pop(field, None)
+            mine.update(found or {})
+    if found is None:
+        return
+    if found["pushed"] == entry["tip"]:
         log(f"{key} pushed to {found['remote']}")
     elif found["unpushed"] != entry.get("unpushed"):
         log(f"{key} not pushed to {found['remote']}: {found['unpushed']}")
@@ -429,7 +465,7 @@ def _cut(store, led, story, cut, remembered, force, log):
     now = time.time()
     before = remembered or {}
     entry = {**{k: v for k, v in found.items() if k != "stuck"}, "at": now, "rebased": now if found["result"] == "rebased" else before.get("rebased")}
-    if before.get("remote"):  # what the remote was last given, and why not, stand until the next push
+    if before.get("remote") and store.parked_push:  # what the board last pushed, and why not since, stand until the next push
         entry.update({k: before.get(k) for k in ("remote", "pushed", "unpushed")})
     with led.change() as state:
         if not found.get("stuck"):
@@ -454,8 +490,8 @@ def _cut(store, led, story, cut, remembered, force, log):
 def look(store, snap, *, force=(), log=pickup.log) -> dict:
     """Go over every parked story and rebase the branches behind their trunk. Returns the ledger's
     "parked" as saved: {KEY: {REPO: {"result", "why", "files", "behind", "trunk", "tip", "at",
-    "rebased"}}}, with "remote", "pushed" (the commit the remote was given) and "unpushed" (why it
-    could not be) for a repo that has a remote. Each branch is pushed there as the look leaves it
+    "rebased"}}}, with "remote", "pushed" (the commit the board last pushed there) and "unpushed" (why the
+    branch as it is now could not be) for a repo that has a remote. Each branch is pushed there as the look leaves it
     (push_cut), unless the store's parkedPush is off. A cut whose trunk and branch are where the last look left them is not run again
     (a skipped one always is). force: story keys to try whatever is remembered, or True for every one.
     Git runs outside the ledger's lock, one cut at a time, and what one cut does never stops the next.
