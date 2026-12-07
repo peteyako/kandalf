@@ -970,14 +970,22 @@ def tick(store, tiles, *, parked=(), sessions: Sessions = SESSIONS, snap=None) -
         for j in jobs:  # a parked story at rest is paused with its handoff and has no session: remove it, if the board started it
             if (j["state"] == "paused" and j.get("parked") and not j.get("retired") and not j.get("adopted") and j["key"] in parked_keys
                     and latest[j["key"]] is j and j.get("id")):
-                other = next((o for o in jobs if o["state"] in KEPT and o["key"] != j["key"] and o.get("id") == j["id"]), None)
-                try:
-                    if other is not None:
-                        gone, why = False, f"{other['key']} has that session too"
-                    else:
-                        gone, why = sessions.removed(j["id"]), "it is still on the agent's list, or the list can't be read"
-                except (OSError, subprocess.SubprocessError) as e:
-                    gone, why = False, str(e)
+                gone, why = True, ""
+                for sid in [*j.get("earlier", ()), j["id"]]:  # the sessions it replaced go first, so retired means none is left
+                    other = next((o for o in jobs if o["state"] in KEPT and o["key"] != j["key"] and o.get("id") == sid), None)
+                    try:
+                        if other is not None:
+                            gone, why = False, f"{other['key']} has that session too"
+                        else:
+                            gone, why = sessions.removed(sid), "it is still on the agent's list, or the list can't be read"
+                    except (OSError, subprocess.SubprocessError) as e:
+                        gone, why = False, str(e)
+                    if not gone:
+                        break
+                    if sid != j["id"]:
+                        j["earlier"] = [e for e in j["earlier"] if e != sid]
+                if not j.get("earlier"):
+                    j.pop("earlier", None)
                 if gone:
                     j["retired"] = True
                     j.pop("unremoved", None)
@@ -1677,6 +1685,7 @@ def tidy(store, tile_text: str, *, merged, job=None, sessions: Sessions = SESSIO
     if dirty:
         return [f"kept {held}: {' and '.join(dirty)}"]
     done = [f"closed session {session}"] if session and sessions.retire(session) else []  # first: it sits in the worktree
+    done += [f"closed session {sid}" for sid in (job or {}).get("earlier", ()) if sid != session and sessions.retire(sid)]
     for _, repo, path in cuts:
         at = f" in {repo.name}" if many else ""
         if (repo, path) in there:
@@ -1946,7 +1955,7 @@ def discard(store, key: str, tile_text: str = "", *, sessions: Sessions = SESSIO
         return []
     last = job_for(store, key)
     got = _tidy_cuts(store, tile_text, last)
-    sids = {j["id"] for j in jobs if j.get("id")} | ({got[1]} if got and got[1] else set())
+    sids = {sid for j in jobs for sid in (j.get("id"), *j.get("earlier", ())) if sid} | ({got[1]} if got and got[1] else set())
     done = [f"closed session {sid}" for sid in sorted(sids) if sessions.retire(sid)]
     if not got:
         return done

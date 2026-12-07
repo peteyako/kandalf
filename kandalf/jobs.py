@@ -19,7 +19,9 @@ The state file:
            "remote_tried": when that was last tried, "remote_said": what was last said about what stays,
            "parked": the story sits in the Parked column, paused with its session removed ("retired": it has been),
            "adopted": its session is one the board didn't start (built from its tile's session line): parking never
-           stops or removes it (a resume of it keeps the mark; begin clears it for a session of a new id), "unremoved": why its session could not be removed yet (said once; begin clears it),
+           stops or removes it (a resume of it keeps the mark; begin clears it for a session of a new id),
+           "earlier": the ids of the board's own sessions this one replaced (a resume the CLI gave a new id, or a new session
+           taking over), still on the agent's list: removed with it when the story is parked, tidied or discarded, "unremoved": why its session could not be removed yet (said once; begin clears it),
            "stuck": its session could not be stopped to park it (said once; unpark clears it),
            "master", "limit": a master's sub-story, and how many of them work at once}],
  "parked": {what the Parked column keeps, by story key},
@@ -262,7 +264,7 @@ def begin(job: dict, launched: dict, now: float, how: str = "picked up") -> str:
     done, for the console. An ended job is done with, and never begun again."""
     if job["state"] == "ended":
         _not_for(job, "an ended job is done with")
-    before = job.get("id")
+    before, own = job.get("id"), not job.get("adopted") and not job.get("retired")  # own and still listed: one retired is off the list already
     job.update(launched)
     job.pop("behind", None)
     # Of the session before: this one is not told to merge (reply marks it again when it is), and one
@@ -271,6 +273,8 @@ def begin(job: dict, launched: dict, now: float, how: str = "picked up") -> str:
         job.pop(gone, None)
     if job.get("id") != before:
         job.pop("adopted", None)
+        if before and own and before not in job.get("earlier", ()):  # the board's own, left on the agent's list: removed with this one
+            job["earlier"] = [*job.get("earlier", ()), before]
     job["started"] = int(now)
     name = f"{job['key']} \"{job['title']}\""
     if job["state"] != "started":

@@ -2261,6 +2261,12 @@ const parkedCard = (over = {}, { board = "build.md", column = "Parked", enabled 
   page.setParked(parked);
   return page.sessionHTML({ id: "s1", rest: "" }, "PLN-1");
 };
+test("a parked card whose session was removed says so, and names the session until it has been", () => {
+  const gone = parkedCard({ retired: true });
+  assert.ok(gone.includes("Claude session removed") && !gone.includes("<code>s1</code>"));
+  assert.ok(parkedCard().includes("Claude session <code>s1</code>"));                                   // still being removed
+  assert.ok(parkedCard({ retired: true, adopted: true }).includes("Claude session <code>s1</code>"));   // left as it is
+});
 test("a Parked column on the Plan board shows no parked lines or buttons", () => {
   const html = parkedCard({}, { board: "plan.md" });
   assert.ok(!html.includes('class="parked"') && !html.includes("Rebase") && !html.includes("Resolve"));

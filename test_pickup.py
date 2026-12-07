@@ -81,6 +81,7 @@ class Fake(pickup.Sessions):
         self.stopped, self.told = [], []  # sessions stopped, and what each resumed one was told
         self.retired, self.retire_fails = [], False  # sessions removed, and whether removing one raises
         self.stays = False  # the agent's list can't be read, or still shows a session after it is removed
+        self.copies = False  # a resume comes back under a new id, as the CLI does for a session it says is still running
         self.asking = {}  # {id: "interrupted" or "question"} for an idle session that waits for input
         self.blocked = set()  # sessions the CLI lists as waiting for input mid-turn
         super().__init__(**effects)
@@ -100,6 +101,11 @@ class Fake(pickup.Sessions):
     def resume(self, store, job, text=None):
         self.resumed.append(job["session"])
         self.told.append(text)
+        if self.copies:
+            self.n += 1
+            sid = f"s{self.n}"
+            self.live.add(sid)
+            return {"state": "started", "id": sid, "session": sid + "-full"}
         self.live.add(job["id"])
         self.idle.discard(job["id"])
         return {"state": "started", "id": job["id"], "session": job["session"]}
@@ -1606,6 +1612,30 @@ class Parked(unittest.TestCase):
         self.tick(parked=self.ONE)
         self.assertEqual((self.jobs(), self.job()["parked"], self.fake.retired), ([("PLN-01", "paused")], True, ["s1"]))
 
+    def test_a_session_resumed_under_a_new_id_for_its_handoff_is_removed_with_the_one_it_replaced(self):
+        self.at_work()
+        self.fake.copies = True
+        self.tick(parked=self.ONE)
+        self.assertEqual((self.job()["id"], self.job()["earlier"], self.fake.retired), ("s2", ["s1"], []))
+        self.fake.idle.add("s2")  # the copy wrote the handoff and stopped
+        self.tick(parked=self.ONE)
+        job = self.job()
+        self.assertEqual((job.get("retired"), sorted(self.fake.retired), job.get("earlier")), (True, ["s1", "s2"], None))
+        self.tick(parked=self.ONE)
+        self.assertEqual(sorted(self.fake.retired), ["s1", "s2"])  # each only once
+
+    def test_an_earlier_session_that_cannot_be_removed_keeps_the_story_from_counting_as_removed(self):
+        self.at_work()
+        self.fake.copies = True
+        self.tick(parked=self.ONE)
+        self.fake.idle.add("s2")
+        self.fake.stays = True
+        self.tick(parked=self.ONE)
+        self.assertEqual((self.job().get("retired"), self.job()["earlier"]), (None, ["s1"]))
+        self.fake.stays = False
+        self.tick(parked=self.ONE)
+        self.assertEqual((self.job().get("retired"), sorted(self.fake.retired)), (True, ["s1", "s2"]))
+
     def test_a_gone_session_whose_tile_is_parked_is_paused_with_the_handoff_it_has(self):
         self.at_work()
         self.fake.live.discard("s1")
@@ -2873,6 +2903,12 @@ class Tidy(unittest.TestCase):
         self.retired = []
         return pickup.tidy(self.store, self.tile, merged=lambda r, b: merged,
                            sessions=pickup.Sessions(sessions=sessions, retire=lambda sid: self.retired.append(sid) or there))
+
+    def test_tidying_closes_the_sessions_the_storys_session_replaced_too(self):
+        self.retired = []
+        said = pickup.tidy(self.store, self.tile, merged=lambda r, b: True, job={"earlier": ["old1", "ab12cd34", "old2"]},
+                           sessions=pickup.Sessions(sessions=lambda: {}, retire=lambda sid: self.retired.append(sid) or True))
+        self.assertEqual((said[:3], self.retired), (["closed session ab12cd34", "closed session old1", "closed session old2"], ["ab12cd34", "old1", "old2"]))
 
     def test_a_landed_story_loses_its_worktree_and_its_branch(self):
         said = self.tidy()

@@ -268,6 +268,25 @@ class Transitions(unittest.TestCase):
         self.assertEqual([k for k in ("retired", "adopted", "unremoved", "tidy", "tidy_in_done", "tidy_said") if k in j], [])
         self.assertTrue(j["parked"])
 
+    def test_a_resume_under_a_new_id_remembers_the_boards_own_session_it_replaced(self):
+        j = job("PLN-01", "idle", id="s1")
+        jobs.begin(j, {"state": "started", "id": "s1"}, 3000, "resumed")
+        self.assertNotIn("earlier", j)  # the same session carried on
+        jobs.begin(j, {"state": "started", "id": "s2"}, 3000, "resumed")
+        jobs.begin(j, {"state": "started", "id": "s3"}, 3000, "resumed")
+        self.assertEqual(j["earlier"], ["s1", "s2"])
+        failed = job("PLN-02", "idle", id="s1")
+        jobs.begin(failed, {"state": "failed", "error": "no claude"}, 3000)
+        self.assertNotIn("earlier", failed)
+
+    def test_a_session_the_board_did_not_start_is_never_remembered_for_removal(self):
+        j = job("PLN-01", "paused", id="s1", adopted=True)
+        jobs.begin(j, {"state": "started", "id": "s2"}, 3000)
+        self.assertNotIn("earlier", j)
+        gone = job("PLN-02", "paused", id="s1", parked=True, retired=True)  # its session was removed already
+        jobs.begin(gone, {"state": "started", "id": "s2"}, 3000)
+        self.assertNotIn("earlier", gone)
+
     def test_unparking_clears_the_mark_that_its_session_could_not_be_stopped(self):
         j = job("PLN-01", "started", id="s1", parked=True, stuck=True)
         jobs.unpark(j)

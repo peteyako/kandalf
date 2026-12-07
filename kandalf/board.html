@@ -2084,7 +2084,7 @@ function sessionHTML(session, key) {
   // Park sits with the session's buttons of any story in flight: one at work is stopped with a handoff when it is parked.
   const park = !!home && pickups.enabled && file === PICKUP_BOARD && isPickupColumn(home.s.name);
   return `<div class="session${look}"><div class="session-top">
-      <span class="session-id">${agentIcon()} ${AGENT} session <code>${session.id}</code></span>
+      <span class="session-id">${agentIcon()} ${removed && job.retired ? `${AGENT} session removed` : `${AGENT} session <code>${session.id}</code>`}</span>
       ${state ? `<span class="session-state s-${stateClass}">${state}</span>` : ""}<span class="session-acts">
       ${removed ? "" : `<button type="button" data-act="copy" data-copy="${attach}" title="Copy the command that opens this session: ${attach}">Copy attach</button>`}
       ${key ? `<button type="button" data-act="status" data-key="${key}"${statusBusy.has(key) ? ' class="busy" disabled' : ""} title="Check this session and its branch now, and write what is found as the story's status"><span class="spin">⟳</span> Status</button>` : ""}
