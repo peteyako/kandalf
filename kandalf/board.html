@@ -139,6 +139,7 @@ html, body { height: 100%; margin: 0; }
 :root[data-theme="classic"] .parked { margin-top: 4px; }
 :root[data-theme="classic"] .parked-line { margin-top: 2px; color: var(--muted); overflow-wrap: anywhere; display: flex; gap: 6px; align-items: baseline; justify-content: space-between; }
 :root[data-theme="classic"] .parked-line.conflicts { color: var(--warn); }
+:root[data-theme="classic"] .parked-line button { flex: none; white-space: nowrap; overflow-wrap: normal; }  /* Resolve keeps its width beside a long line */
 :root[data-theme="classic"] .parked-acts { margin-top: 3px; display: flex; gap: 4px; }
 :root[data-theme="classic"] .session.lost { border-left-color: var(--warn); background: var(--warn-soft); }
 /* It waits for input: an amber block and outline that stay until it is answered. */
@@ -806,6 +807,7 @@ dialog#settingsDlg { width: min(560px, 94vw); }
 :root:not([data-theme="classic"]) .parked { margin-top: 6px; }
 :root:not([data-theme="classic"]) .parked-line { margin-top: 4px; color: var(--muted); overflow-wrap: anywhere; display: flex; gap: 8px; align-items: center; justify-content: space-between; }
 :root:not([data-theme="classic"]) .parked-line.conflicts { color: var(--warn); }
+:root:not([data-theme="classic"]) .parked-line button { flex: none; white-space: nowrap; overflow-wrap: normal; }  /* Resolve keeps its width beside a long line */
 :root:not([data-theme="classic"]) .parked-acts { margin-top: 6px; display: flex; gap: 6px; }
 :root:not([data-theme="classic"]) .session-ask { margin-top: 6px; font-size: 14px; font-weight: 700; color: var(--text); }
 /* It waits for input: the whole tile changes, with a heavier outline, until it is answered. */
