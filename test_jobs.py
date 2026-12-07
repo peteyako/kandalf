@@ -41,14 +41,14 @@ class Ledger(unittest.TestCase):
         self.ledger.path.write_text(json.dumps(state), encoding="utf-8")
 
     def test_a_store_with_no_state_file_has_no_jobs_and_has_not_looked(self):
-        self.assertEqual(self.ledger.read(), {"inflight": None, "jobs": [], "parked": {}, "rebasing": {}})
+        self.assertEqual(self.ledger.read(), {"inflight": None, "jobs": [], "parked": {}, "rebasing": {}, "pushed": {}})
         self.assertFalse(self.ledger.path.exists())
 
     def test_a_change_is_saved_when_the_transaction_ends(self):
         with self.ledger.change() as state:
             state["inflight"] = ["PLN-01"]
             state["jobs"].append(job("PLN-01", "waiting"))
-        self.assertEqual(jobs.Ledger(self.store).read(), {"inflight": ["PLN-01"], "jobs": [job("PLN-01", "waiting")], "parked": {}, "rebasing": {}})
+        self.assertEqual(jobs.Ledger(self.store).read(), {"inflight": ["PLN-01"], "jobs": [job("PLN-01", "waiting")], "parked": {}, "rebasing": {}, "pushed": {}})
 
     def test_a_transaction_that_raises_saves_nothing(self):
         with self.assertRaises(RuntimeError):
@@ -665,7 +665,7 @@ class OldFiles(unittest.TestCase):
     def test_a_job_with_no_model_loads_and_ticks(self):
         old = {"inflight": ["PLN-01"], "jobs": [job("PLN-01", "started", id="ab12cd34", at=1, started=1)]}
         self.write(old)
-        self.assertEqual(self.ledger.read(), {**old, "parked": {}, "rebasing": {}})
+        self.assertEqual(self.ledger.read(), {**old, "parked": {}, "rebasing": {}, "pushed": {}})
         state = self.tick("## In flight\n\n- [ ] PLN-01 **One.**\n", {"ab12cd34": "idle"})
         self.assertEqual(state["jobs"][0]["state"], "idle")
 
@@ -673,7 +673,7 @@ class OldFiles(unittest.TestCase):
         old = {"inflight": ["PLN-01"], "jobs": [job("PLN-01", "started", id="ab12cd34", model="opus", at=1, started=1,
                                                     branch="feat/pln-01", worktree="/somewhere/pln-01")]}
         self.write(old)
-        self.assertEqual(self.ledger.read(), {**old, "parked": {}, "rebasing": {}})
+        self.assertEqual(self.ledger.read(), {**old, "parked": {}, "rebasing": {}, "pushed": {}})
         state = self.tick("## In flight\n\n- [ ] PLN-01 **One.**\n", {"ab12cd34": "busy"})
         self.assertEqual((state["jobs"][0]["state"], state["jobs"][0]["worktree"]), ("started", "/somewhere/pln-01"))
         self.assertEqual(jobs.Ledger(self.store).latest("PLN-01", "branch", "worktree")["worktree"], "/somewhere/pln-01")
@@ -681,13 +681,13 @@ class OldFiles(unittest.TestCase):
     def test_a_session_closed_early_as_ended_loads_and_ticks(self):
         old = {"inflight": ["PLN-01"], "jobs": [job("PLN-01", "ended", id="ab12cd34", at=1, started=1)]}
         self.write(old)
-        self.assertEqual(self.ledger.read(), {**old, "parked": {}, "rebasing": {}})
+        self.assertEqual(self.ledger.read(), {**old, "parked": {}, "rebasing": {}, "pushed": {}})
         state = self.tick("## In flight\n\n- [ ] PLN-01 **One.**\n", {"ab12cd34": "idle"})
         self.assertEqual(state["jobs"][0]["state"], "idle")  # the first pickup's stopped session, noted as it is now
 
     def test_a_file_with_no_inflight_key_loads_as_not_yet_looked_and_ticks(self):
         self.write({"jobs": [job("PLN-01", "ended", id="s1")]})
-        self.assertEqual(self.ledger.read(), {"inflight": None, "jobs": [job("PLN-01", "ended", id="s1")], "parked": {}, "rebasing": {}})
+        self.assertEqual(self.ledger.read(), {"inflight": None, "jobs": [job("PLN-01", "ended", id="s1")], "parked": {}, "rebasing": {}, "pushed": {}})
         state = self.tick("## In flight\n\n- [ ] PLN-02 **Two.**\n", {})
         self.assertEqual(state["inflight"], ["PLN-02"])  # the first look: what is in flight already is someone's
 

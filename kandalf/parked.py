@@ -341,83 +341,132 @@ def _remote_for(worktree: Path, branch: str):
 
 def _is_trunk(store, cut) -> bool:
     """Whether a cut's branch is one the board never pushes: its own trunk, the store's, any
-    repo's, or a name that is no plain branch name."""
+    repo's, a name trunks go by (main, master, HEAD), or a name that is no plain branch name."""
     branch = cut["branch"]
-    trunks = {cut["trunk"], store.trunk, *(r.trunk for r in store.repos)}
+    trunks = {cut["trunk"], store.trunk, *(r.trunk for r in store.repos), "main", "master", "HEAD"}
     return (not branch or branch in trunks or branch.startswith(("-", "heads/", "tags/", "remotes/", "refs/"))
             or any(c in branch for c in ":^~ *?[\\"))
+
+
+def _refused(got) -> bool:
+    """Whether git itself refused a push because the remote's branch is not what was expected: its
+    own "! [rejected]" line, which a line a remote hook printed ("remote: ...") never is."""
+    return any(l.strip().startswith("! [rejected]") for l in (got.stderr or "").splitlines())
 
 
 def _why_unpushed(remote: str, got) -> str:
     """Why a push was refused, from what git said: that the remote's branch has commits of its own,
     else the remote's own refusal, else git's last line."""
     lines = [l.strip() for l in (got.stderr or got.stdout or "").splitlines() if l.strip()]
-    if any("[rejected]" in l for l in lines):
+    if _refused(got):
         return f"its branch on {remote} has commits the board did not push there"
     return next((l for l in lines if "[remote rejected]" in l), lines[-1] if lines else f"git push ended with {got.returncode}")
 
 
-def push_cut(worktree: Path, branch: str, tip: str, *, sent: str = "", timeout: float = None) -> "dict | None":
+def push_cut(worktree: Path, branch: str, tip: str, *, sent: str = "", tried: str = "", timeout: float = None) -> "dict | None":
     """Push the commit tip as the branch to its remote, so a parked story's work is kept off this
-    machine too. sent: the commit the board itself last pushed there, if any. Returns {"remote",
-    "pushed": the commit the board last pushed (tip when this push went through, else sent as it
-    was), "unpushed": why not, or None}; None for a repo with no remote. Nothing runs when sent is
-    tip already.
+    machine too. sent: the commit the board itself last pushed there, if any; tried: one it tried
+    to push since and may have (a push that landed as it timed out). Returns {"remote", "pushed":
+    the commit the board last pushed (tip when this push went through, else sent as it was),
+    "unpushed": why not, or None, "timed_out"}; None for a repo with no remote. Nothing runs when
+    sent is tip already.
 
-    The push is a plain one first, which the remote takes only as a fast-forward. When it is
-    refused, and the board pushed this branch before, it is forced on one condition the remote
-    itself checks: that its branch is still exactly the commit the board pushed
-    (--force-with-lease=<branch>:<sent>). So a branch the board rebased replaces its own earlier
-    push, and commits anyone else put on the remote's branch are never replaced, whatever this
-    repo has fetched: the remote-tracking ref is not asked. Never fetches, and never asks for a
-    password (no stdin, no prompt, ssh in batch mode unless the person set their own ssh command)."""
+    The push is a plain one first, which the remote takes only as a fast-forward. When git
+    refuses it, and the board pushed this branch before, it is forced on one condition the remote
+    itself checks: that its branch is still exactly a commit the board pushed
+    (--force-with-lease=<branch>:<sent>, then <tried>). So a branch the board rebased replaces its
+    own earlier push, and commits anyone else put on the remote's branch are never replaced,
+    whatever this repo has fetched: the remote-tracking ref is not asked. A branch that is behind
+    what the board pushed (reset here by hand) is not forced either, as the remote may hold the
+    only copy of what it lost. Never fetches, and never asks for a password (no stdin, no prompt,
+    ssh in batch mode unless the person set their own ssh command)."""
     worktree = Path(worktree)
     remote = _remote_for(worktree, branch)
     if not remote or not tip:
         return None
+
+    def out(pushed, why, timed_out=False):
+        return {"remote": remote, "pushed": pushed or None, "unpushed": why, "timed_out": timed_out}
+
     if sent == tip:
-        return {"remote": remote, "pushed": tip, "unpushed": None}
+        return out(tip, None)
     limit = PUSH_TIMEOUT if timeout is None else timeout
-    env = {"LC_ALL": "C"}  # git's own words, which _why_unpushed reads
+    env = {"LC_ALL": "C"}  # git's own words, which _refused reads
     if not (os.environ.get("GIT_SSH_COMMAND") or os.environ.get("GIT_SSH") or _out(worktree, "config", "--get", "core.sshCommand")):
         env["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes"
     to = f"{tip}:refs/heads/{branch}"
     try:
         got = _git(worktree, "push", remote, to, timeout=limit, env=env)
-        if got.returncode != 0 and sent and "[rejected]" in (got.stderr or ""):
-            got = _git(worktree, "push", f"--force-with-lease=refs/heads/{branch}:{sent}", remote, to, timeout=limit, env=env)
+        if got.returncode != 0 and _refused(got):
+            for was in dict.fromkeys(c for c in (sent, tried) if c and c != tip):
+                if _out(worktree, "merge-base", "--is-ancestor", tip, was) is not None:
+                    return out(sent, f"its branch here is behind what the board pushed to {remote}")
+                got = _git(worktree, "push", f"--force-with-lease=refs/heads/{branch}:{was}", remote, to, timeout=limit, env=env)
+                if got.returncode == 0:
+                    break
     except subprocess.TimeoutExpired:
-        return {"remote": remote, "pushed": sent or None, "unpushed": f"the push to {remote} took longer than {int(limit)} seconds"}
+        return out(sent, f"the push to {remote} took longer than {int(limit)} seconds", True)
     except OSError as exc:
-        return {"remote": remote, "pushed": sent or None, "unpushed": str(exc) or type(exc).__name__}
+        return out(sent, str(exc) or type(exc).__name__)
     if got.returncode == 0:
-        return {"remote": remote, "pushed": tip, "unpushed": None}
-    return {"remote": remote, "pushed": sent or None, "unpushed": _why_unpushed(remote, got)}
+        return out(tip, None)
+    return out(sent, _why_unpushed(remote, got))
+
+
+_slow = set()  # repos whose remote did not answer in this look: not tried again until the next one
 
 
 def _push(store, led, story, cut, entry, log):
-    """Push a cut's branch as the look left it, and remember the outcome on its entry: the branch
+    """Push a cut's branch as the look left it, and remember the outcome: on its entry, for the
+    card, and in the ledger's "pushed", which outlives the story's time in the Parked column, so a
+    story parked again still knows which commit on the remote is the board's own. The branch goes
     where it is now, rebased or not, of a story whose session is at rest. Never a trunk. What was
     pushed is said each time, why it could not be only when the reason changes. A repo that has no
     remote now loses what was remembered of one."""
     if not store.parked_push or story["busy"] or entry["result"] not in _REMEMBERED or not entry.get("tip") or _is_trunk(store, cut):
         return
-    if entry.get("pushed") == entry["tip"] and not entry.get("unpushed"):
+    key, name, tip = story["key"], cut["name"], entry["tip"]
+    slot = f"{name}/{cut['branch']}"
+    known = led.read()["pushed"].get(slot) or {}
+    sent = known.get("sha") or entry.get("pushed") or ""
+    if sent == tip and entry.get("pushed") == tip and not entry.get("unpushed"):
         return
-    key, name = story["key"], cut["name"]
-    found = push_cut(cut["worktree"], cut["branch"], entry["tip"], sent=entry.get("pushed") or "")
+    if name in _slow:
+        return
+    if sent != tip:
+        with led.change() as state:  # before git runs: a push that lands as the server stops is still known to be the board's
+            state["pushed"].setdefault(slot, {})["tried"] = tip
+    found = push_cut(cut["worktree"], cut["branch"], tip, sent=sent, tried=known.get("tried") or "")
+    if found and found.pop("timed_out"):
+        _slow.add(name)
     with led.change() as state:
         mine = state["parked"].get(key, {}).get(name)
-        if mine is not None and mine.get("tip") == entry["tip"]:
+        if mine is not None and mine.get("tip") == tip:
             for field in ("remote", "pushed", "unpushed"):
                 mine.pop(field, None)
             mine.update(found or {})
+        if found is None:
+            state["pushed"].pop(slot, None)
+        elif found["pushed"] == tip:
+            state["pushed"][slot] = {"remote": found["remote"], "sha": tip}
     if found is None:
         return
-    if found["pushed"] == entry["tip"]:
-        log(f"{key} pushed to {found['remote']}")
+    if found["pushed"] == tip:
+        if sent != tip:
+            log(f"{key} pushed to {found['remote']}")
     elif found["unpushed"] != entry.get("unpushed"):
         log(f"{key} not pushed to {found['remote']}: {found['unpushed']}")
+
+
+def _forget_pushed(store, led):
+    """Drop what is remembered of pushes of branches that are gone: a merged story's branch is
+    deleted by the tidy, and a branch of that name cut later is another story's."""
+    for slot in list(led.read()["pushed"]):
+        name, _, branch = slot.partition("/")
+        repo = store.repo(name)
+        if repo is None or _git(repo.path, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", timeout=30).returncode != 0:
+            with led.change() as state:
+                state["pushed"].pop(slot, None)
 
 
 def _held(job) -> bool:
@@ -504,7 +553,12 @@ def look(store, snap, *, force=(), log=pickup.log) -> dict:
 
 def _look(store, snap, force, log) -> dict:
     led = ledger.Ledger(store)
+    _slow.clear()
     _settle(store, log)
+    try:
+        _forget_pushed(store, led)
+    except (OSError, subprocess.SubprocessError):
+        pass
     with led.change() as state:
         keys = {t["key"] for t in snap.parked()}
         for key in [k for k in state["parked"] if k not in keys]:

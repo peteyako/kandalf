@@ -27,6 +27,8 @@ The state file:
  "parked": {what the Parked column keeps, by story key},
  "rebasing": {"KEY/REPO": the rebase running now, so a stopped server can end it; while a story has one,
               nothing starts, resumes or tidies a session in its worktrees (rebasing)},
+ "pushed": {"REPO/BRANCH": {"remote", "sha": the commit the board last pushed as that branch, "tried": the one it
+            last tried to}: kept while the branch exists, whether or not its story is parked (parked.push_cut)},
  "merges": {master key: a run merging its finished sub-stories one at a time:
             {"state": "merging" | "finished", "current": the key being merged now (None once finished), "left": [keys still to],
              "merged": [keys done], "skipped": [{"key", "why"}] left out, "steps": the steps beside the merge,
@@ -87,6 +89,7 @@ def _loaded(path: Path) -> dict:
     state.setdefault("jobs", [])
     state.setdefault("parked", {})
     state.setdefault("rebasing", {})
+    state.setdefault("pushed", {})
     for run in state.get("merges", {}).values():  # a run from before runs carried on: its current was sent, and a stopped one is finished
         run.setdefault("skipped", [])
         if run["state"] == "merging":

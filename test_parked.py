@@ -1227,6 +1227,58 @@ class PushTest(LookCase):
         got = self.look(store, snap)["PLN-01"]["app"]
         self.assertEqual((got["pushed"], self.there(bare)), (self.head(wt), self.head(wt)))
 
+    def test_a_story_parked_again_after_a_rebase_replaces_the_boards_own_earlier_push(self):
+        bare = self.origin()
+        wt, store, snap = parked_one(self)
+        self.look(store, snap)
+        first = self.head(wt)
+        self.look(store, self.snap(store))  # back in flight: the Parked column has no tile, and its entry goes
+        self.assertEqual(self.state(store)["parked"], {})
+        commit(self.app, "d.txt", "more trunk\n")
+        got = self.look(store, snap)["PLN-01"]["app"]
+        self.assertNotEqual(self.head(wt), first)
+        self.assertEqual((got["pushed"], got["unpushed"], self.there(bare)), (self.head(wt), None, self.head(wt)))
+
+    def test_a_branch_reset_behind_what_the_board_pushed_is_not_forced_over_it(self):
+        bare = self.origin()
+        wt, store, snap = parked_one(self, trunk_moves=False)
+        self.look(store, snap)
+        pushed = self.head(wt)
+        git(wt, "reset", "-q", "--hard", "HEAD~1")
+        got = self.look(store, snap)["PLN-01"]["app"]
+        self.assertEqual((self.there(bare), got["pushed"]), (pushed, pushed))
+        self.assertEqual(got["unpushed"], "its branch here is behind what the board pushed to origin")
+
+    def test_a_push_that_landed_without_being_recorded_is_still_known_to_be_the_boards(self):
+        bare = self.origin()
+        wt, store, snap = parked_one(self)
+        self.look(store, snap)
+        landed = self.head(wt)
+        with ledger.Ledger(store).change() as state:  # as if the server stopped after git pushed and before it wrote
+            state["pushed"]["app/pln-01-x"] = {"remote": "origin", "sha": "1" * 40, "tried": landed}
+            state["parked"]["PLN-01"]["app"]["pushed"] = "1" * 40
+        commit(self.app, "d.txt", "more trunk\n")
+        got = self.look(store, snap)["PLN-01"]["app"]
+        self.assertEqual((got["pushed"], self.there(bare)), (self.head(wt), self.head(wt)))
+        self.assertEqual(self.state(store)["pushed"], {"app/pln-01-x": {"remote": "origin", "sha": self.head(wt)}})
+
+    def test_what_a_remote_hook_prints_is_not_taken_for_gits_own_refusal(self):
+        hook = subprocess.CompletedProcess([], 1, "", "remote: [rejected] by policy\n ! [remote rejected] abc -> x (pre-receive hook declined)\nerror: failed to push some refs\n")
+        mine = subprocess.CompletedProcess([], 1, "", " ! [rejected]        abc -> x (non-fast-forward)\nerror: failed to push some refs\n")
+        self.assertEqual((parked._refused(hook), parked._refused(mine)), (False, True))
+        self.assertIn("[remote rejected]", parked._why_unpushed("origin", hook))
+        self.assertEqual(parked._why_unpushed("origin", mine), "its branch on origin has commits the board did not push there")
+
+    def test_a_push_is_forgotten_once_its_branch_is_gone(self):
+        self.origin()
+        wt, store, snap = parked_one(self)
+        self.look(store, snap)
+        self.assertIn("app/pln-01-x", self.state(store)["pushed"])
+        git(self.app, "worktree", "remove", "--force", str(wt))
+        git(self.app, "branch", "-q", "-D", "pln-01-x")
+        self.look(store, self.snap(store))
+        self.assertEqual(self.state(store)["pushed"], {})
+
     def test_a_trunk_is_never_pushed(self):
         bare = self.origin()
         wt, store, snap = parked_one(self, trunk_moves=False)
