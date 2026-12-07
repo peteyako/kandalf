@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
 
 - A column can be minimized: **–** in its header folds it to a narrow strip with its name and count, and a click on the strip shows it again. Remembered in the browser, per store and board.
 - The Build board has a **Parked** column for stories that are finished or set aside but not wanted in the trunk yet. A column named parked, parking, on hold, holding, held or shelved counts as one; the **Park** button on the card of a story in In flight (shown with pickup on, beside its session's buttons) moves the tile into one, making it before the first Done column if the board has none. A parked card has no ready or unmerged outline.
