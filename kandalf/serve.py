@@ -412,6 +412,28 @@ def write_options(store, key: str, block: list, subject: str):
     raise KeyError(key)
 
 
+def move_tile(store, key: str, column: str) -> tuple:
+    """Move a tile to the top of a column of the board that holds it (reader.moved), the build
+    board before the plan board, and queue the commit: (the column it was in, the column it is
+    in now). A tile already there isn't written. A key on neither board raises KeyError, a
+    column its board lacks ValueError."""
+    for name in store.boards:
+        board = store.dir / name
+        if not board.is_file():
+            continue
+        old = board.read_text(encoding="utf-8")
+        was = next((t.column for t in reader.parse(store, old, file=name) if t.key == key), None)
+        if was is None:
+            continue
+        new = reader.moved(store, old, key, column)
+        now = next(t.column for t in reader.parse(store, new, file=name) if t.key == key)
+        if new != old:
+            write_atomic(board, new)
+            gitlog.record(store, [board], f"board: {key} {was} → {now}" if was != now else f"board: {key} to the top of {now}")
+        return was, now
+    raise KeyError(f"no {key} tile")
+
+
 def set_domains(store, changes, expect=None) -> tuple:
     """File stories into domains: changes is {KEY: name | None}. Each key's top master gets its
     Domain line written, replaced or (None) removed on whichever of the build board, the plan

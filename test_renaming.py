@@ -39,6 +39,12 @@ def git(path, *args) -> str:
     return subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True, text=True).stdout
 
 
+# How git is asked for a commit's renames. The move rewrites a board's header whole, and the
+# example store's board is little but header, so the old and new files are under git's default
+# half alike.
+RENAMES = "-M30%"
+
+
 def old_names(folder: Path):
     """Turn a store init made into one as 1.2's init made it: each board named as it was, with the
     v1.2.0 template's header literally (templates/old/plans-4.md and backlog-1.md), and no
@@ -237,7 +243,7 @@ class Move(Base):
         self.assertTrue(lines)
         self.assertEqual(st.boards, ("build.md", "plan.md"))
         self.assertFalse((st.dir / "plans.md").exists() or (st.dir / "backlog.md").exists())
-        shown = git(st.dir, "log", "--name-status", "-M", "-1", "--format=%s").strip().split("\n")
+        shown = git(st.dir, "log", "--name-status", RENAMES, "-1", "--format=%s").strip().split("\n")
         self.assertEqual(shown[0], "board: plans.md → build.md, backlog.md → plan.md")
         changes = sorted(tuple(line.split("\t")) for line in shown[1:] if line)
         self.assertEqual([c[1:] for c in changes if c[0].startswith("R")], [("backlog.md", "plan.md"), ("plans.md", "build.md")])
@@ -358,7 +364,7 @@ class Move(Base):
         renaming.move(st, sessions=IDLE, record=record)
         self.assertEqual(st.boards, ("build.md", "plan.md"))
         self.assertEqual(record.call_count, 1)
-        shown = git(st.dir, "log", "--name-status", "-M", "-1", "--format=%s").strip().split("\n")
+        shown = git(st.dir, "log", "--name-status", RENAMES, "-1", "--format=%s").strip().split("\n")
         self.assertEqual(shown[0], "board: plans.md → build.md, backlog.md → plan.md")
         self.assertEqual(sorted(tuple(line.split("\t")[1:]) for line in shown[1:] if line.startswith("R")),
                          [("backlog.md", "plan.md"), ("plans.md", "build.md")])
@@ -370,7 +376,7 @@ class Move(Base):
             renaming.move(st, sessions=IDLE, record=commit_now)
         self.assertEqual(git(st.dir, "rev-list", "--count", "HEAD"), "1\n")
         renaming.move(st, sessions=IDLE, record=commit_now)
-        shown = git(st.dir, "log", "--name-status", "-M", "-1", "--format=%s").strip().split("\n")
+        shown = git(st.dir, "log", "--name-status", RENAMES, "-1", "--format=%s").strip().split("\n")
         self.assertEqual(shown[0], "board: plans.md → build.md, backlog.md → plan.md")
         self.assertEqual(sorted(line.split("\t")[0][:1] + " " + line.split("\t")[-1] for line in shown[1:] if line),
                          sorted(["R build.md", "R plan.md", f"M {DOC}", f"M {ARCHIVED_DOC}"]))
@@ -513,7 +519,7 @@ class Restart(Base):
         with gitlog.queue(st.root) as q:  # the committer
             gitlog.flush(st, q)
         self.assertEqual(git(st.dir, "rev-list", "--count", "HEAD"), "2\n")
-        shown = git(st.dir, "log", "--name-status", "-M", "-1", "--format=%s").strip().split("\n")
+        shown = git(st.dir, "log", "--name-status", RENAMES, "-1", "--format=%s").strip().split("\n")
         self.assertEqual(shown[0], "board: plans.md → build.md, backlog.md → plan.md")
         self.assertEqual(sorted(tuple(line.split("\t")[1:]) for line in shown[1:] if line.startswith("R")),
                          [("backlog.md", "plan.md"), ("plans.md", "build.md")])
@@ -536,7 +542,7 @@ class Restart(Base):
         with gitlog.queue(st.root) as q:
             gitlog.flush(st, q)
         self.assertEqual(git(st.dir, "rev-list", "--count", "HEAD"), "2\n")
-        shown = git(st.dir, "log", "--name-status", "-M", "-1", "--format=%s").strip().split("\n")
+        shown = git(st.dir, "log", "--name-status", RENAMES, "-1", "--format=%s").strip().split("\n")
         self.assertEqual(shown[0], "board: plans.md → build.md, backlog.md → plan.md")
         self.assertEqual(sorted(tuple(line.split("\t")[1:]) for line in shown[1:] if line.startswith("R")),
                          [("backlog.md", "plan.md"), ("plans.md", "build.md")])

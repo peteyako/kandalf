@@ -12,7 +12,7 @@ holds both readers to the same cases (test_tiles.TileCases, test_page.js).
     is_pickup_column, is_decision_column, is_parked_column
                             whether a column's name says it is the pickup column, a decision column or a parked column
     session(md)             the tile's session line, as SessionLine
-    take, without, insert_after, with_session, with_status, with_decision, with_options, with_domain, with_key,
+    take, without, insert_after, moved, with_session, with_status, with_decision, with_options, with_domain, with_key,
     with_tile, repointed    edits that return the board's text
     combine, combined_note, repoint
                             the text of stories combined into one (server only; the page sends the keys)
@@ -443,6 +443,31 @@ def insert_after(store, text: str, key: str, tile_mds) -> str:
     lines = text.split("\n")
     lines[at.end:at.end] = [line for md in tile_mds for line in md.split("\n")]
     return "\n".join(lines)
+
+
+def moved(store, text: str, key: str, column: str) -> str:
+    """The board with the tile that has this key at the top of the column with this name (any
+    case). Only the tile's own lines move: a column heading after it stays where it is, so no
+    other tile changes column. A board with no such tile raises KeyError, one with no such
+    column ValueError; a tile already at the top of the column leaves the board as it was."""
+    found = parse(store, text)
+    tile = next((t for t in found if t.key == key), None)
+    if tile is None:
+        raise KeyError(f"no {key} tile")
+    names = [line[3:].strip() for line in text.split("\n") if line.startswith("## ")]
+    name = next((n for n in names if n.lower() == column.strip().lower()), None)
+    if name is None:
+        raise ValueError(f"no {column.strip()} column: the board has {', '.join(names)}")
+    if next((t for t in found if t.column == name), None) is tile:
+        return text
+    lines = without(text, [tile]).split("\n")
+    head = next(i for i, line in enumerate(lines) if line.startswith("## ") and line[3:].strip() == name)
+    rest = head + 1
+    while rest < len(lines) and not lines[rest].strip():
+        rest += 1
+    after = lines[rest:]
+    gap = [] if after and re.match(r"^[-*] ", after[0]) else [""]  # tiles sit back to back; a heading or the end gets a blank line
+    return "\n".join(lines[:head + 1] + [""] + tile.text.split("\n") + gap + after)
 
 
 def with_session(store, text: str, key: str, line: str) -> str:

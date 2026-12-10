@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New `kandalf move KEY COLUMN`: it puts a tile at the top of a column and moves only the tile's own lines. A session told to merge now closes its story with it, and the Build board's header has a **Moving a tile** rule (`kandalf notes --update` adds it to a store). Before, a session moved its tile with a script of its own, and one that cut the last tile of a column took the next column's heading along: the tiles under that heading changed column, and a parked story that landed in In flight was picked up.
+
 ## 1.4.0
 
 - A column can be minimized: **–** in its header folds it to a narrow strip with its name and count, and a click on the strip shows it again. Remembered in the browser, per store and board.

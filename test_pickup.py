@@ -1029,6 +1029,7 @@ class Queue(unittest.TestCase):
         self.assertIn("no merge commit", told)
         self.assertIn('take the "Ready for review" line off', told)
         self.assertIn("move the tile to the top of Done", told)  # merged with nothing outstanding: the story is closed
+        self.assertIn("by running `kandalf move KEY COLUMN`", told)  # the board moves it, so no heading is dragged along
         self.assertIn("leave the tile where it is", told)  # something outstanding: it stays, and says what
         self.assertNotIn("Don't move the tile to Done", told)
         self.assertIn("for these steps, now", told)

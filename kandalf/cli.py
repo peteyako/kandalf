@@ -4,6 +4,7 @@
     kandalf serve [--dir STORE] [--port N]   serve a store's boards and open them (--no-open: don't)
     kandalf key [next|assign] [--dir STORE]  the next free tile key; or key every unkeyed tile
     kandalf commit [status|now] [--dir STORE] the store's commit queue; or commit and push it now
+    kandalf move KEY COLUMN [--dir STORE]    put a tile at the top of a column (the safe way to move one)
     kandalf check FILE...                    does a board file round-trip through the board's parser?
     kandalf hook autocommit|check            Claude Code PostToolUse hooks (read the call on stdin)
     kandalf attach ID|KEY [--dir STORE]      open a story's session: follow it, then carry on in it
@@ -114,6 +115,18 @@ def main(argv=None):
         from . import gitlog
         st, rest = pick_store(args)
         gitlog.main(st, rest)
+    elif cmd == "move":
+        from . import serve
+        st, rest = pick_store(args)
+        if len(rest) < 2:
+            print("usage: kandalf move KEY COLUMN [--dir STORE]", file=sys.stderr)
+            return 2
+        try:
+            was, now = serve.move_tile(st, rest[0].upper(), " ".join(rest[1:]))
+        except (KeyError, ValueError) as e:
+            print(e.args[0], file=sys.stderr)
+            return 1
+        print(f"{rest[0].upper()}: {was} → {now}" if was != now else f"{rest[0].upper()}: at the top of {now}")
     elif cmd == "check":
         return subprocess.run(["node", str(HERE / "check.js"), *[present_board(a) for a in args]]).returncode
     elif cmd == "hook" and args[:1] == ["autocommit"]:

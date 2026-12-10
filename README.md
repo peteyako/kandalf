@@ -400,6 +400,7 @@ kandalf key next            the next free tile key
 kandalf key assign          key every tile that has none, oldest first
 kandalf commit status       what's queued, and when it will commit
 kandalf commit now          commit and push the queue right away
+kandalf move KEY COLUMN     put a tile at the top of a column of its board, as a drag does; only the tile's own lines move, never a heading
 kandalf check FILE...       would the board open this file view-only? (an old name, plans.md, checks the store's present file) names the first bad line, and a second In flight or Done column
 kandalf where               which store, its key, port, app and repo
 kandalf attach ID|KEY       open a story's session, or a draft's when the key has no story session (for Claude, `claude attach`; for Copilot or Antigravity, follow it, then `copilot --resume` or `agy --conversation`)

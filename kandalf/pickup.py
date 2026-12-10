@@ -1175,7 +1175,9 @@ def still_to_merge(store, job, snap):
 
 
 CLOSES = ("""Then, if nothing on the story is outstanding (every sub-task is ticked and every step above went through), close it: """
-          """move the tile to the top of Done (the board's column for finished stories), with whatever the header of the Build board asks of """
+          """move the tile to the top of Done (the board's column for finished stories) by running `kandalf move KEY COLUMN` with the tile's key and that column's name, """
+          """never by cutting and pasting it with a script or an edit of your own (a cut that runs to the next tile takes the column heading between them along, """
+          """and every tile under that heading changes column). Then give the tile whatever the header of the Build board asks of """
           """a closed story. If anything is outstanding, leave the tile where it is and say what on its "Handoff:" line. Then stop.""")
 
 

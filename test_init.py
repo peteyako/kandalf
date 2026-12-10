@@ -877,6 +877,26 @@ class RepoCommands(Setup):
         lines = printed.getvalue().splitlines()
         self.assertEqual(lines[3:5], ["  repo shop (main) ../shop @ dev", "  repo api ../api @ dev"])
 
+    def test_the_move_command_puts_a_tile_at_the_top_of_a_column(self):
+        st = self.made()
+        k = st.key
+        board = st.dir / st.build
+        head = board.read_text(encoding="utf-8").split("\n## ", 1)[0]
+        board.write_text(head + f"\n## To do\n\n## In flight\n\n- [ ] {k}-01 **One.**\n  Words.\n\n## Parked\n\n- [ ] {k}-02 **Two.**\n\n## Done\n", encoding="utf-8")
+        run = lambda *a: cli.main(["move", *a, "--dir", str(st.dir)])  # noqa: E731
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(run(f"{k.lower()}-01", "done"), 0)
+        self.assertEqual(printed.getvalue().strip(), f"{k}-01: In flight → Done")
+        now = board.read_text(encoding="utf-8")
+        self.assertTrue(now.endswith(f"\n## To do\n\n## In flight\n\n## Parked\n\n- [ ] {k}-02 **Two.**\n\n## Done\n\n- [ ] {k}-01 **One.**\n  Words.\n"))
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(run(f"{k}-09", "Done"), 1)
+            self.assertEqual(run(f"{k}-02", "Nowhere"), 1)
+            self.assertEqual(run(f"{k}-02"), 2)
+        self.assertIn(f"no {k}-09 tile", said.getvalue())
+        self.assertIn("no Nowhere column", said.getvalue())
+        self.assertEqual(board.read_text(encoding="utf-8"), now)
+
     def test_the_repo_command_adds_lists_and_removes(self):
         st, api = self.made(), self.app("api", "dev")
         run = lambda *a: cli.main(["repo", *a, "--dir", str(st.dir)])  # noqa: E731

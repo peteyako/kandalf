@@ -94,6 +94,74 @@ def round_trips(text: str) -> bool:
         Path(f.name).unlink()
 
 
+DRAGGED = """# Build
+
+## In flight
+
+- [ ] PLN-175 **Play list.**
+  Its handoff.
+  - [x] **Landing.**
+
+## Parked
+
+- [ ] PLN-19 **Early warnings.**
+  Parked by the board.
+
+## Done
+
+- [x] PLN-170 **Score edits.**
+  Merged.
+"""
+
+
+class Move(unittest.TestCase):
+    """tiles.moved: a tile goes to the top of a column and nothing else changes column."""
+
+    def setUp(self):
+        self.store = stores.Store(tempfile.mkdtemp())
+
+    def columns(self, text):
+        return [(t.key, t.column) for t in tiles.parse(self.store, text)]
+
+    def test_the_last_tile_of_a_column_moves_without_the_heading_after_it(self):
+        new = tiles.moved(self.store, DRAGGED, "PLN-175", "Done")
+        self.assertEqual(self.columns(new), [("PLN-19", "Parked"), ("PLN-175", "Done"), ("PLN-170", "Done")])
+        self.assertEqual([x for x in new.split("\n") if x.startswith("## ")], ["## In flight", "## Parked", "## Done"])
+        self.assertIn("## In flight\n\n## Parked\n", new)
+        self.assertIn("## Done\n\n- [ ] PLN-175 **Play list.**\n  Its handoff.\n  - [x] **Landing.**\n- [x] PLN-170", new)
+        self.assertTrue(round_trips(new))
+
+    def test_a_tile_moves_into_an_empty_column(self):
+        new = tiles.moved(self.store, EMPTY, "PLN-59", "Done")
+        self.assertEqual(self.columns(new), [("PLN-59", "Done")])
+        self.assertTrue(new.endswith("## Done\n\n- [ ] PLN-59 **Narrow.**\n  Words.\n"))
+        self.assertTrue(round_trips(new))
+        back = tiles.moved(self.store, new, "PLN-59", "To do")
+        self.assertEqual(self.columns(back), [("PLN-59", "To do")])
+        self.assertIn("## To do\n\n- [ ] PLN-59 **Narrow.**\n  Words.\n\n## In flight\n\n## Done\n", back)
+        self.assertTrue(round_trips(back))
+
+    def test_the_column_is_named_in_any_case(self):
+        self.assertEqual(tiles.moved(self.store, DRAGGED, "PLN-19", "in FLIGHT"),
+                         tiles.moved(self.store, DRAGGED, "PLN-19", "In flight"))
+
+    def test_a_tile_already_at_the_top_of_the_column_stays_as_it_is(self):
+        self.assertEqual(tiles.moved(self.store, DRAGGED, "PLN-170", "Done"), DRAGGED)
+
+    def test_a_tile_lower_in_its_column_goes_to_its_top(self):
+        once = tiles.moved(self.store, DRAGGED, "PLN-175", "Done")
+        again = tiles.moved(self.store, once, "PLN-170", "Done")
+        self.assertEqual(self.columns(again), [("PLN-19", "Parked"), ("PLN-170", "Done"), ("PLN-175", "Done")])
+        self.assertTrue(round_trips(again))
+
+    def test_a_key_or_a_column_the_board_lacks_is_refused(self):
+        with self.assertRaises(KeyError):
+            tiles.moved(self.store, DRAGGED, "PLN-99", "Done")
+        with self.assertRaises(ValueError) as caught:
+            tiles.moved(self.store, DRAGGED, "PLN-19", "Shipped")
+        self.assertIn("In flight, Parked, Done", str(caught.exception))
+
+
 class Parse(unittest.TestCase):
     def setUp(self):
         self.store = stores.Store(tempfile.mkdtemp())  # no board.json: keys are PLN-NN
