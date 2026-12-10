@@ -4,8 +4,8 @@
 
 - **Promote** sits above **Archive** in the side column, and a tile dropped anywhere on the Promote card is scheduled, not only one dropped on its **To do** row.
 - A master tile's **▸ sub-stories** button is an accent-coloured pill, and its **Master story** line is in the accent colour, so it no longer looks the same as a story's **▸ sub-tasks** button.
-- Columns are locked: a column's header no longer drags, and its **✕** (delete) button is hidden, unless **🔒 Columns** in the board's header is clicked to unlock them, so dragging a tile can't move a column by accident. They are locked again on each page load.
-- A column with stories in it has a **⊟** button in its header that minimizes every open story and master tile in the column at once; when none is open it reads **⊞** and expands them all. **⊟ Stories** in the board's header does the same for every column at once.
+- Columns are locked: a column's header no longer drags, and its **✎** (rename) and **✕** (delete) buttons are hidden, unless **🔒** in the board's header is clicked to unlock them, so dragging a tile can't move a column by accident. They are locked again on each page load.
+- A column with stories in it has a **⊟** button in its header that minimizes every open story and master tile in the column at once; when none is open it reads **⊞** and expands them all. **⊟** in the board's header does the same for every column at once.
 - New `kandalf move KEY COLUMN`: it puts a tile at the top of a column and moves only the tile's own lines. A session told to merge now closes its story with it, and the Build board's header has a **Moving a tile** rule (`kandalf notes --update` adds it to a store). Before, a session moved its tile with a script of its own, and one that cut the last tile of a column took the next column's heading along: the tiles under that heading changed column, and a parked story that landed in In flight was picked up.
 
 ## 1.4.0
