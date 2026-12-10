@@ -650,10 +650,10 @@ test("a minimized column's header has its name, count and the button that shows 
   const min = page.columnHeadHTML(sec, "1", true), full = page.columnHeadHTML(sec, "1", false);
   assert.ok(min.includes('data-act="mincol"') && min.includes('aria-expanded="false"') && min.includes("Done &lt;b&gt;") && min.includes('<span class="col-count">1</span>'));
   assert.ok(!min.includes('data-act="rename"') && !min.includes('data-act="delcol"') && !min.includes("<b>"));
-  for (const act of ["mincol", "rename", "delcol"]) assert.ok(full.includes(`data-act="${act}"`), act);
+  for (const act of ["mincol", "rename"]) assert.ok(full.includes(`data-act="${act}"`), act);
   assert.ok(full.includes('title="Minimize column"'));
 });
-test("a column's header drags only while the columns are unlocked", () => {
+test("a column's header drags, and has its Delete button, only while the columns are unlocked", () => {
   page.open("build.md", "## In flight\n\n## Done\n");
   const sec = page.section("Done");
   for (const min of [true, false]) {
@@ -661,6 +661,8 @@ test("a column's header drags only while the columns are unlocked", () => {
     assert.ok(page.columnHeadHTML(sec, "0", min, "", true).includes('draggable="true"'));
   }
   assert.ok(page.columnHeadHTML(sec, "0", false, "", true).includes("Drag to reorder columns"));
+  assert.ok(!page.columnHeadHTML(sec, "0", false).includes('data-act="delcol"'));
+  assert.ok(page.columnHeadHTML(sec, "0", false, "", true).includes('data-act="delcol"'));
 });
 test("a column's stories fold together: the open ones close, and when none is open they all open", () => {
   page.open("build.md", "## In flight\n\n- [ ] PLN-70 **Master.**\n- [ ] PLN-71 **Kid.** Part of PLN-70.\n- [ ] PLN-72 **Story.**\n  - [ ] one\n- [ ] PLN-73 **Plain.**\n\n## Done\n\n- [ ] PLN-74 **Plain.**\n");
