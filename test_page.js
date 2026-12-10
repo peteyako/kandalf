@@ -20,7 +20,7 @@ const page = new Function(
    let MODELS = ["opus", "sonnet"];
    const localStorage = null;  // the page's remembered settings: none here
    ${html.slice(start, end)}
-   return { minId, toggledMin, columnHeadHTML, cardMarkdown, movesWith, blockedBy, decisionLine, decisionOf, isDecisionCol, splitCard, sessionsOf, readyLine, inline, keyLinks, tileFacts, tileIndex, kidsOf, blocking, decisionsFor, blocksOf, inRing, optionsOf, draftOf, draftTag, optionRows, useText, faceBody, onlyOptionsDiffer, sectionIdMap, subTaskLines, pollsFor, blockerLines, blockerRowsHTML, answerKey, relatedTo, whereLabel, columnLayout, foldedTree, cardKey, sessionLine, storyParts, parse, modelOf, taskOf, dueOf, isTask, scrollPlaces, buildState, buildStats, withModel, withTask, withDue, taskBoxState, dialogPlain, baseOf, withBase, testsOf, withTests, inheritedTests, versionLabel, reposOf, withRepos, statusLine, readyLine, handoffLine, statusParts, statusToast, noteParts, pickupHintShows, readsAsBoard, pickupTag, sessionHTML, wakeButton, queueButton, sessionState, wantsReply, canMessage, jobView, draftView, cardLook, replyHTML, mergeAllHTML, isPickupColumn, serialize, isDoneCol, isParkedCol, parkedOnBuild, columnKindAttr, cardStance, STATS, parkedLine, dropAsksToMerge, squashWaits, parkedHTML, replyDrafts, withParkedColumn, settingsHTML, settingsChanges, modelField, domainOf, domainName, tileDomains, mapGraph, mapLayout, mapStats, mapHideDone, mapToggle, mapShiftClick, combineShown, combineBody, combineDeleteNote, combineTitleHTML, suggestionFor, enterCommits, switchFills, mapKeepShown, mapBoxed, mapRegionAt, mapFiling, mapFiledText, mapPending, mapWithPending, mapSpelt, mapUndoable, organizeReviewHTML, organizeSend, organizeChangedText, organizeFiledText, splitLabel, splitReviewHTML, splitSend, splitCreatedText, splitOffered, dueLook, dueTag, taskTag, cardPlain, dueSortKey: c => SORTS.due(c), DUE_SOON_DAYS, agentMark, columnKind, kindTaken, doubledKinds, boardNames, boardLabel, ownName, pickable, boardOrder, renamingNotice, renamingHTML, namesMoved,
+   return { minId, toggledMin, foldable, foldedAll, foldButton, columnHeadHTML, cardMarkdown, movesWith, blockedBy, decisionLine, decisionOf, isDecisionCol, splitCard, sessionsOf, readyLine, inline, keyLinks, tileFacts, tileIndex, kidsOf, blocking, decisionsFor, blocksOf, inRing, optionsOf, draftOf, draftTag, optionRows, useText, faceBody, onlyOptionsDiffer, sectionIdMap, subTaskLines, pollsFor, blockerLines, blockerRowsHTML, answerKey, relatedTo, whereLabel, columnLayout, foldedTree, cardKey, sessionLine, storyParts, parse, modelOf, taskOf, dueOf, isTask, scrollPlaces, buildState, buildStats, withModel, withTask, withDue, taskBoxState, dialogPlain, baseOf, withBase, testsOf, withTests, inheritedTests, versionLabel, reposOf, withRepos, statusLine, readyLine, handoffLine, statusParts, statusToast, noteParts, pickupHintShows, readsAsBoard, pickupTag, sessionHTML, wakeButton, queueButton, sessionState, wantsReply, canMessage, jobView, draftView, cardLook, replyHTML, mergeAllHTML, isPickupColumn, serialize, isDoneCol, isParkedCol, parkedOnBuild, columnKindAttr, cardStance, STATS, parkedLine, dropAsksToMerge, squashWaits, parkedHTML, replyDrafts, withParkedColumn, settingsHTML, settingsChanges, modelField, domainOf, domainName, tileDomains, mapGraph, mapLayout, mapStats, mapHideDone, mapToggle, mapShiftClick, combineShown, combineBody, combineDeleteNote, combineTitleHTML, suggestionFor, enterCommits, switchFills, mapKeepShown, mapBoxed, mapRegionAt, mapFiling, mapFiledText, mapPending, mapWithPending, mapSpelt, mapUndoable, organizeReviewHTML, organizeSend, organizeChangedText, organizeFiledText, splitLabel, splitReviewHTML, splitSend, splitCreatedText, splitOffered, dueLook, dueTag, taskTag, cardPlain, dueSortKey: c => SORTS.due(c), DUE_SOON_DAYS, agentMark, columnKind, kindTaken, doubledKinds, boardNames, boardLabel, ownName, pickable, boardOrder, renamingNotice, renamingHTML, namesMoved,
             setNames: n => applyNames(n),
             setRepos: list => { STORE_REPOS = list; },
             setTrunk: name => { STORE_TRUNK = name; },
@@ -652,6 +652,28 @@ test("a minimized column's header has its name, count and the button that shows 
   assert.ok(!min.includes('data-act="rename"') && !min.includes('data-act="delcol"') && !min.includes("<b>"));
   for (const act of ["mincol", "rename", "delcol"]) assert.ok(full.includes(`data-act="${act}"`), act);
   assert.ok(full.includes('title="Minimize column"'));
+});
+test("a column's header drags only while the columns are unlocked", () => {
+  page.open("build.md", "## In flight\n\n## Done\n");
+  const sec = page.section("Done");
+  for (const min of [true, false]) {
+    assert.ok(!page.columnHeadHTML(sec, "0", min).includes("draggable"), "locked by default");
+    assert.ok(page.columnHeadHTML(sec, "0", min, "", true).includes('draggable="true"'));
+  }
+  assert.ok(page.columnHeadHTML(sec, "0", false, "", true).includes("Drag to reorder columns"));
+});
+test("a column's stories fold together: the open ones close, and when none is open they all open", () => {
+  page.open("build.md", "## In flight\n\n- [ ] PLN-70 **Master.**\n- [ ] PLN-71 **Kid.** Part of PLN-70.\n- [ ] PLN-72 **Story.**\n  - [ ] one\n- [ ] PLN-73 **Plain.**\n\n## Done\n\n- [ ] PLN-74 **Plain.**\n");
+  const sec = page.section("In flight"), index = page.tileIndex();
+  const texts = page.foldable(sec, index);
+  assert.deepEqual(texts, [sec.cards[0].text, sec.cards[2].text]);  // the master and the story with sub-tasks; not the plain tiles
+  assert.deepEqual(page.foldedAll(["other"], texts), ["other", ...texts]);
+  assert.deepEqual(page.foldedAll(["other", texts[1]], texts), ["other"]);  // one open is enough to close them all
+  assert.deepEqual(page.foldedAll(texts, texts), []);
+  const closed = page.foldButton(sec, index, []), open = page.foldButton(sec, index, [texts[0]]);
+  assert.ok(closed.includes('data-act="foldall"') && closed.includes('aria-expanded="false"') && closed.includes('title="Expand every story in this column"'));
+  assert.ok(open.includes('aria-expanded="true"') && open.includes('title="Minimize every story in this column"'));
+  assert.equal(page.foldButton(page.section("Done"), index, []), "");  // nothing to fold, no button
 });
 test("a column's data-kind is parked for a Parked column of the Build board alone", () => {
   page.open("build.md", PARKED_BOARD);

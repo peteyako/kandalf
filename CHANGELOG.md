@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Columns are locked in place: a column's header no longer drags unless **🔒 Columns** in the board's header is clicked to unlock them, so dragging a tile can't move a column by accident. They are locked again on each page load.
+- A column with stories in it has a **⊟** button in its header that minimizes every open story and master tile in the column at once; when none is open it reads **⊞** and expands them all.
 - New `kandalf move KEY COLUMN`: it puts a tile at the top of a column and moves only the tile's own lines. A session told to merge now closes its story with it, and the Build board's header has a **Moving a tile** rule (`kandalf notes --update` adds it to a store). Before, a session moved its tile with a script of its own, and one that cut the last tile of a column took the next column's heading along: the tiles under that heading changed column, and a parked story that landed in In flight was picked up.
 
 ## 1.4.0

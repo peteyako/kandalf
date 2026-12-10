@@ -1243,6 +1243,8 @@ dialog#splitDlg { width: min(560px, 94vw); max-height: 90vh; overflow-y: auto; }
 #mapEmpty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { #mapPan.glide { transition: none; } #mapSvg .m-node .m-halo, #mapSvg.focused .m-mention.lit { animation: none; } #mapSvg .m-node:is(.next, .work) .m-halo { opacity: .6; } }
 @media (max-width: 700px) { #mapMasters { display: none; } #mapPanel { width: min(290px, 80%); } #mapLegend { max-width: calc(100% - 24px); } }
+/* A locked column's header doesn't drag, so it doesn't offer to. */
+:root .col-head:not([draggable]) { cursor: default; }
 /* A minimized column: a narrow strip with its name written down it and its count; a click anywhere on it shows it again. */
 :root .column.min { flex: 0 0 auto; min-width: 0; width: auto; cursor: pointer; }
 :root .column.min .col-head { flex-direction: column; align-items: center; gap: 8px; padding-bottom: 0; margin-bottom: 0; border-bottom: 0; cursor: pointer; }
@@ -1311,6 +1313,7 @@ applyTheme(themeNow, accentNow);
   <span id="viewSel" role="group" aria-label="View" hidden><button type="button" data-view="board" title="The columns of tiles">Board</button><button type="button" data-view="map" title="Every story as a map: masters with their sub-stories, grouped by domain, and what is joined to what">Map</button></span>
   <span id="pickBar"><button type="button" id="pickBtn" hidden title="Stop selecting (Esc does too). A long press on a card starts it again.">Done</button><button type="button" id="combineBtn" class="primary" hidden>Combine</button></span>
   <input id="search" type="text" placeholder="Filter tiles…">
+  <button type="button" id="colLock" hidden></button>
   <label id="colSortLabel" class="hint">Sort <select id="colSort" title="Order tiles in every column (display only; the file keeps its order)">
     <option value="file">Board order</option><option value="prio">Priority, highest first</option>
     <option value="est-asc">Estimate, shortest first</option><option value="est-desc">Estimate, longest first</option>
@@ -2557,6 +2560,8 @@ function storyParts(card, colName) {
 // The columns minimized in this browser, each as "<board file>#<column name>", kept per store. A minimized column
 // shows its name and count only; nothing in the board file changes.
 let minimized = null;
+// Columns stay where they are until the header's lock is opened, so a drag meant for a tile never moves one. Locked again on each load.
+let colsUnlocked = false;
 const minKey = () => "board.minimized." + (STORE_NAME || location.host);
 const minId = (board, name) => board + "#" + name.trim().toLowerCase();
 const toggledMin = (ids, id) => ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id];
@@ -2571,20 +2576,31 @@ function toggleMinimized(board, name) {
   try { localStorage.setItem(minKey(), JSON.stringify(minimized)); } catch {}
 }
 // A column's header: its name, count and buttons (extra: the column's own, as Clear and Rebase all); a minimized one
-// has only the button that shows it again.
-function columnHeadHTML(s, count, min, extra = "") {
+// has only the button that shows it again. It drags to reorder the columns only while they are unlocked.
+function columnHeadHTML(s, count, min, extra = "", unlocked = false) {
+  const drag = unlocked ? ' draggable="true"' : "";
   const name = `<span class="col-name">${esc(s.name)}</span><span class="col-count">${count}</span>`;
-  if (min) return `<div class="col-head" draggable="true" title="Show ${esc(s.name)}"><button data-act="mincol" aria-expanded="false" aria-label="Show ${esc(s.name)}">▸</button>${name}</div>`;
-  return `<div class="col-head" draggable="true" title="Drag to reorder columns">
+  if (min) return `<div class="col-head"${drag} title="Show ${esc(s.name)}"><button data-act="mincol" aria-expanded="false" aria-label="Show ${esc(s.name)}">▸</button>${name}</div>`;
+  return `<div class="col-head"${drag}${unlocked ? ' title="Drag to reorder columns"' : ""}>
         ${name}
         ${extra}<button data-act="mincol" aria-expanded="true" title="Minimize column">–</button><button data-act="rename" title="Rename column">✎</button><button data-act="delcol" title="Delete column">✕</button>
       </div>`;
 }
+// The tiles in a column that open and close (its stories and masters), each as the text the page remembers it by.
+const foldable = (s, index) => s.cards.filter(c => storyParts(c, s.name).subs.length || kidsOf(cardKey(c), index).length).map(c => c.text);
+// Fold all: every open story in the column closes; when none is open they all open. open: the remembered open ones.
+const foldedAll = (open, texts) => texts.some(t => open.includes(t)) ? open.filter(t => !texts.includes(t)) : [...open, ...texts];
+// The column header's button for it, on a column with a story in it.
+function foldButton(s, index, open) {
+  const texts = foldable(s, index), any = texts.some(t => open.includes(t));
+  return texts.length ? `<button data-act="foldall" aria-expanded="${any}" title="${any ? "Minimize" : "Expand"} every story in this column">${any ? "⊟" : "⊞"}</button>` : "";
+}
 let expanded = new Set();
 try { expanded = new Set(JSON.parse(localStorage.getItem("board.expanded") || "[]")); } catch {}
+const saveExpanded = () => { try { localStorage.setItem("board.expanded", JSON.stringify([...expanded])); } catch {} };
 function toggleExpanded(key) {
   expanded.has(key) ? expanded.delete(key) : expanded.add(key);
-  try { localStorage.setItem("board.expanded", JSON.stringify([...expanded])); } catch {}
+  saveExpanded();
 }
 const matchesFilter = (c, q) => !q || (c.text + "\n" + c.body.join("\n")).toLowerCase().includes(q);
 
@@ -3219,6 +3235,10 @@ function renderBoard() {
   $("#mapView").hidden = !asMap; $("#viewSel").hidden = asDoc || file === ARCHIVE_LOG;
   for (const b of $("#viewSel").children) { const on = b.dataset.view === (asMap ? "map" : "board"); b.classList.toggle("primary", on); b.setAttribute("aria-pressed", on); }
   if (!asDoc) showBoardButtons(file);
+  const lock = $("#colLock");
+  lock.hidden = asDoc || asMap || file === ARCHIVE_LOG || readonly;
+  lock.textContent = colsUnlocked ? "🔓 Columns" : "🔒 Columns"; lock.setAttribute("aria-pressed", colsUnlocked);
+  lock.title = colsUnlocked ? "Columns can be dragged by their headers to reorder them. Click to lock them in place" : "Columns are locked in place. Click to unlock them, then drag a column's header to reorder";
   $("#colSortLabel").hidden = asDoc || asMap || file === ARCHIVE_LOG;  // the archive list has its own sort
   $("#listSortLabel").hidden = asDoc || file !== ARCHIVE_LOG;
   if (asDoc) return renderDoc();
@@ -3241,12 +3261,12 @@ function renderBoard() {
     const count = `${q ? shown.length + "/" : ""}${s.cards.length}`;
     if (isMinimized(file, s.name)) {  // name and count only: no tiles are drawn, and none can be dropped on it
       col.classList.add("min");
-      col.innerHTML = columnHeadHTML(s, count, true);
+      col.innerHTML = columnHeadHTML(s, count, true, "", colsUnlocked);
       boardEl.appendChild(col);
       continue;
     }
     col.innerHTML = `
-      ${columnHeadHTML(s, count, false, clearButtons(s) + parkedButtons(s))}
+      ${columnHeadHTML(s, count, false, clearButtons(s) + parkedButtons(s) + foldButton(s, renderIndex, [...expanded]), colsUnlocked)}
       ${pickupHintHTML(s)}
       ${trimBlank(s.intro).length ? `<details class="col-intro"><summary>Notes</summary><div>${inline(trimBlank(s.intro).join("\n"))}</div></details>` : ""}
       <div class="cards"></div>
@@ -3567,7 +3587,7 @@ boardEl.addEventListener("dragstart", e => {
   const card = e.target.closest?.(".card");
   const head = e.target.closest?.(".col-head");
   if (card) { dragging = { kind: "card", id: card.dataset.id, el: card }; }
-  else if (head) { const col = head.parentElement; dragging = { kind: "col", id: col.dataset.id, el: col }; }
+  else if (head && colsUnlocked) { const col = head.parentElement; dragging = { kind: "col", id: col.dataset.id, el: col }; }
   else return;
   e.dataTransfer.effectAllowed = "move";
   e.dataTransfer.setData("text/plain", dragging.id);
@@ -4015,6 +4035,7 @@ boardEl.addEventListener("click", e => {
     });
   }
   if (act === "toggle") { const f = findCard(cardEl.dataset.id); f.c.check = !f.c.check; e.stopPropagation(); return changed(); }
+  if (sec && act === "foldall") { expanded = new Set(foldedAll([...expanded], foldable(sec, tileIndex()))); saveExpanded(); return render(); }
   if (sec && (act === "mincol" || col.classList.contains("min"))) { toggleMinimized(file, sec.name); return render(); }
   if (act === "clearcol") return clearColumn(sec);
   if (act === "unclear") return undoClear();
@@ -5492,6 +5513,7 @@ $("#stats").addEventListener("click", e => {
   render();
 });
 $("#colSort").value = colSort;
+$("#colLock").addEventListener("click", () => { colsUnlocked = !colsUnlocked; render(); });
 $("#colSort").addEventListener("change", e => {
   colSort = e.target.value;
   try { localStorage.setItem("board.colSort", colSort); } catch {}
