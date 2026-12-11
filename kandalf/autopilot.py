@@ -1,0 +1,259 @@
+"""Autopilot: a story in flight whose tile, or a master's, has an "Autopilot" line is run to done
+without a person. Its sessions are told to decide their own questions (pickup.AUTOPILOT); this
+module does the rest a person would do on the board, once each look, after pickup.tick:
+
+- a session that stopped without a Ready for review line is told to decide and carry on (a reply):
+  at once when it waits on a question or was interrupted, else after GRACE seconds idle, so one
+  that is only waiting on a command of its own isn't stopped;
+- a session that is gone, or failed to start, and isn't ready, is restarted (the Continue button);
+- ready sub-stories are merged by their master's Merge finished sub-stories run, given only the
+  autopilot ones: the run lands them one at a time, each rebased onto the Base the one before
+  moved, so sub-stories finished together don't conflict past repair. A ready story on its own is
+  sent its merge. At most one merge onto a Base is under way at once, a run's or a story's;
+- a merge that didn't land (the session stopped with its tile still in flight) is sent back to be
+  fixed, and a story whose merge failed MERGE_LIMIT times is left to the person;
+- a master whose sub-stories have all landed again since its report is told to bring it up to date.
+
+Nothing is ever pushed or squashed. A story is merged by the board only when every repo it works in
+was cut from its Base, and that Base isn't the repo's trunk: a merge into the trunk stays the
+person's, and so does a master's (Base into the trunk). A story the person paused, parked, or that
+is being merged or rebased, is left alone.
+
+Everything goes through pickup's own reply, restart and merge_finished, each taking the ledger's
+lock in turn, so look runs outside pickup.tick's, and checks each job is as it read it just before
+acting on it. What it did is kept in the ledger's state under "autopilot", so a restarted server
+carries on: a job state already acted on isn't acted on again, and a story nudged LIMIT times
+without its tile changing is given up on, said once on the console.
+"""
+
+import hashlib
+import subprocess
+
+from . import jobs as ledger
+from . import pickup
+from . import tiles as reader
+
+LIMIT = 8  # nudges and restarts with no progress on the tile (a sub-task ticked, a decision, a ready line), before autopilot leaves a story to the person
+TOTAL_LIMIT = 40  # nudges and restarts to one story in all, progress or not
+MERGE_LIMIT = 3  # merges sent to one story, before autopilot leaves it to the person
+GRACE = 300  # seconds a session stays idle, not asking anything, before it is nudged
+
+NUDGE = """{key} is on autopilot: nobody is watching, and nobody will answer a question. If you stopped to ask something, decide it yourself: take what the plan and the decisions on these tiles lean toward, the smallest change that keeps the plan's intent, the one cheaper to undo, and write it on your tile as an indented line, `**Decision YYYY-MM-DD:** <the question>: <your answer>, because <why>. Also considered: <the other options>.` Then carry on. Leave undone anything that needs the person's permission (a push, production, a merge), and say so on the "Handoff:" line. If you were interrupted or something failed, take another way round it. When every sub-task and gate is done, write the Ready for review line and stop: the board lands the story."""
+
+MERGE_FAILED = """{key} is on autopilot, and its merge onto {base} didn't land. Read why on your "Handoff:" line, then fix it: rebase onto {base}, settle any conflicts, and run the story's gates again. Decide anything that needs deciding yourself, as a `**Decision YYYY-MM-DD:**` line on your tile. When it's ready again, write the Ready for review line again and stop: the board sends the merge again."""
+
+MERGE_LANDED = """{key} is on autopilot, and its merge onto {base} landed, but its tile is still in flight with something outstanding. Finish what's left, deciding anything that needs deciding yourself as a `**Decision YYYY-MM-DD:**` line. If that means new commits, write the Ready for review line again and stop: the board lands them. If nothing needs committing, close the story as the Build board's header says."""
+
+FINISH_MERGE = """{key} is on autopilot, and you stopped partway through landing it on {base} to ask something. Nobody will answer: decide it yourself, write it on your tile as a `**Decision YYYY-MM-DD:**` line, and finish the merge as you were told."""
+
+REPORT = """Every sub-story of {key} has landed on its Base again since your report. Bring the report and the question log up to date as the autopilot rules say (the follow-ups, and any answer they changed), then write your Ready for review line again."""
+
+
+def on_autopilot(by_key: dict, key: str) -> bool:
+    """Whether an in-flight tile is on autopilot: its own line, a master's in flight, or one in the
+    context of masters outside In flight that the snapshot gives it."""
+    t = by_key[key]
+    return reader.autopilot(pickup.family_text(by_key, key) + "\n" + (t.get("context") or ""))
+
+
+def lands_on_base(store, job) -> bool:
+    """Whether a merge sent to a job lands on its Base and nowhere else: it names a Base, every repo it
+    works in was cut from that Base, and the Base isn't that repo's trunk. A repo the store doesn't
+    know counts as not."""
+    base, cuts = job.get("base"), pickup._cuts_of(store, job)
+    if not base or not cuts:
+        return False
+    for c in cuts:
+        repo = store.repo(c["name"]) if store.repos else None
+        trunk = repo.trunk if repo else (None if store.repos else store.trunk)
+        if trunk is None or c.get("trunk") != base or base == trunk:
+            return False
+    return True
+
+
+def landed(store, job) -> bool:
+    """Whether a job's branch is already in its Base in every repo it works in, by git alone
+    (pickup._contained, read in each cut's worktree, which shares its repo's branches)."""
+    base, cuts = job.get("base"), pickup._cuts_of(store, job)
+    if not base or not job.get("branch") or not cuts:
+        return False
+    try:
+        return all(pickup._contained(c["worktree"], f"refs/heads/{job['branch']}", f"refs/heads/{base}") for c in cuts)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def _mark(j) -> list:
+    """What a job's state is, as far as autopilot acts on it: each resume or restart stamps started."""
+    return [j.get("id"), j["state"], j.get("started"), bool(j.get("ready")), bool(j.get("tidy"))]
+
+
+def _progress(text: str) -> str:
+    """A short hash of what counts as progress on a tile: its sub-tasks ticked, its decision lines and
+    its ready line. Its Handoff and session lines change on every turn, so they don't count."""
+    lines = [x.strip() for x in (text or "").split("\n")
+             if reader.SUBTASK_RE.match(x) or reader.DECISION_LINE_RE.match(x) or reader.READY_RE.match(x)]
+    return hashlib.sha1("\n".join(lines).encode("utf-8")).hexdigest()[:12]
+
+
+def look(store, snap, *, sessions=pickup.SESSIONS) -> list:
+    """One autopilot look at the board (snap: a tiles.Snapshot). Acts as the module docstring says and
+    returns the lines it said on the console."""
+    flying = snap.in_flight()
+    by_key = {t["key"]: t for t in flying}
+    on = [k for k in by_key if on_autopilot(by_key, k)]
+    if not on:
+        return []
+    state = ledger.Ledger(store).read()
+    memo = state.get("autopilot") or {}
+    for k in ("acted", "counts", "totals", "merges", "seen", "reports", "said", "texts"):
+        memo.setdefault(k, {})
+    before = repr(memo)
+    for part in memo.values():  # a story no longer in flight is done with: what was kept for it goes
+        for k in [k for k in part if k not in by_key]:
+            del part[k]
+    try:
+        return _look(store, snap, sessions, state, memo, by_key, on)
+    finally:  # kept even when a look fails part way, so what it sent is counted
+        if repr(memo) != before:
+            with ledger.Ledger(store).change() as now_state:
+                now_state["autopilot"] = memo
+
+
+def _look(store, snap, sessions, state, memo, by_key, on) -> list:
+    acted, counts, totals, merges, seen, reports, said_once, texts = (
+        memo[k] for k in ("acted", "counts", "totals", "merges", "seen", "reports", "said", "texts"))
+    said = []
+    now = sessions.now()
+
+    def say(line, once=None):
+        if once is not None:
+            if said_once.get(once) == line:
+                return
+            said_once[once] = line
+        pickup.log(line)
+        said.append(line)
+
+    def fresh(key):
+        return next((j for j in reversed(ledger.Ledger(store).read()["jobs"]) if j["key"] == key), None)
+
+    def act(key, j, do, what, counted=counts, limit=LIMIT) -> bool:
+        """Do one thing to a story, once for this state of its job, if the job is still in that state.
+        True when it was done."""
+        mark = _mark(j)
+        if acted.get(key) == mark:
+            return False
+        if counted.get(key, 0) >= limit or totals.get(key, 0) >= TOTAL_LIMIT:
+            say(f"{key} is on autopilot, but it was nudged {counted.get(key, 0)} times without getting anywhere: it is left to you", once=key)
+            return False
+        now_j = fresh(key)
+        if now_j is None or _mark(now_j) != mark:  # it moved on since this look read it: the next look sees
+            return False
+        counted[key] = counted.get(key, 0) + 1  # every attempt counts, one refused too: a refusal can stop and start sessions
+        totals[key] = totals.get(key, 0) + 1
+        why = do()
+        if why:
+            say(f"{key} on autopilot: not {what}: {why}", once=key)
+            return False
+        acted[key] = mark
+        say(f"{key} on autopilot: {what}")
+        return True
+
+    latest = {j["key"]: j for j in state["jobs"]}
+    index = snap.index()
+    kids = {k: [c for c, v in index.items() if v.get("parent") == k] for k in on}
+    runs = state.get("merges", {})
+    in_run = {k for r in runs.values() if r.get("state") == "merging" for k in [r.get("current"), *r.get("left", [])] if k}
+
+    for key in on:  # progress on the tile (a tick, a decision, a ready line) starts its count again
+        f = _progress(by_key[key]["text"])
+        if texts.get(key) != f:
+            texts[key] = f
+            counts.pop(key, None)
+
+    for key in on:
+        j = latest.get(key)
+        if (not j or j.get("pausing") or j.get("parked") or j["state"] in ("paused", "waiting", "ended", "started")
+                or ledger.rebasing(state, key)):
+            seen.pop(key, None)
+            continue
+        if j.get("tidy") and j.get("waiting") and j["state"] == "idle" and lands_on_base(store, j):  # it asked mid-merge
+            act(key, j, lambda k=key, b=j["base"]: pickup.reply(store, k, FINISH_MERGE.format(key=k, base=b), ["merge"], sessions=sessions, snap=snap),
+                "asked mid-merge: told to decide and finish landing it")
+            continue
+        if j.get("closing") or key in in_run:
+            seen.pop(key, None)
+            continue
+        if j.get("tidy"):  # told to merge, and stopped with its tile still in flight, ready or not
+            if not lands_on_base(store, j):  # a merge the person sent: theirs to follow, not autopilot's
+                continue
+            if landed(store, j):
+                act(key, j, lambda k=key, b=j["base"]: pickup.reply(store, k, MERGE_LANDED.format(key=k, base=b), [], sessions=sessions, snap=snap),
+                    "its merge landed with work outstanding: told to finish it")
+            else:
+                act(key, j, lambda k=key, b=j["base"]: pickup.reply(store, k, MERGE_FAILED.format(key=k, base=b), [], sessions=sessions, snap=snap),
+                    "its merge didn't land: sent back to fix it")
+            continue
+        if j["state"] in ("lost", "failed"):
+            if not j.get("ready"):  # a ready one is resumed by its merge
+                act(key, j, lambda k=key: None if pickup.restart(store, k, sessions=sessions) else "it couldn't be restarted",
+                    "restarted its session")
+            continue
+        if kids[key]:  # a master: waits while its sub-stories work, then writes and keeps its report
+            if any(c in by_key for c in kids[key]):
+                continue
+            if j.get("ready"):
+                gone_in = sorted(c for c in kids[key] if index[c].get("done"))  # its sub-stories that have landed
+                if key not in reports:
+                    reports[key] = gone_in  # its report covers these
+                elif set(gone_in) - set(reports[key]) and act(
+                        key, j, lambda k=key: pickup.reply(store, k, REPORT.format(key=k), [], sessions=sessions, snap=snap),
+                        "told to bring its report up to date"):
+                    reports[key] = gone_in
+                continue
+        if not j.get("ready"):
+            mark = _mark(j)
+            if seen.get(key, [None])[0] != mark:
+                seen[key] = [mark, now]
+            if j.get("waiting") or now - seen[key][1] >= GRACE:
+                act(key, j, lambda k=key: pickup.reply(store, k, NUDGE.format(key=k), [], sessions=sessions, snap=snap),
+                    "told to decide and carry on")
+            continue
+        seen.pop(key, None)
+
+    # Ready stories land on their Base, one merge under way per Base at a time.
+    def busy(base):
+        return any(o.get("base") == base and (o.get("closing") or o["key"] in in_run) for o in latest.values())
+
+    ready = [k for k in on if (j := latest.get(k)) and j.get("ready") and not j.get("tidy") and not j.get("closing")
+             and j["state"] in ("idle", "lost") and k not in in_run and not kids[k] and not j.get("parked") and not j.get("pausing")]
+    for key in ready:
+        if not lands_on_base(store, latest[key]):
+            say(f"{key} is on autopilot and ready, but it wasn't cut from a Base of its own: merging it is yours", once=key)
+        elif merges.get(key, 0) >= MERGE_LIMIT:
+            say(f"{key} is on autopilot, but its merge didn't land {MERGE_LIMIT} times: it is left to you", once=key)
+    ready = [k for k in ready if lands_on_base(store, latest[k]) and merges.get(k, 0) < MERGE_LIMIT]
+    groups = {}
+    for key in ready:
+        groups.setdefault(latest[key].get("master") or latest[key].get("of"), []).append(key)
+    for group, keys in sorted(groups.items(), key=lambda g: (g[0] is None, g[0] or "")):
+        if group is None:  # stories on their own: one merge per Base at a time
+            for key in keys:
+                if busy(latest[key]["base"]):
+                    continue
+                if act(key, latest[key], lambda k=key: pickup.reply(store, k, "Autopilot: the story is ready, so land it.", ["merge"],
+                                                                    sessions=sessions, snap=snap), "sent its merge", counted=merges, limit=MERGE_LIMIT):
+                    latest[key] = {**latest[key], "closing": True}  # under way, as far as the rest of this look goes
+            continue
+        if (runs.get(group) or {}).get("state") == "merging" or any(busy(latest[k]["base"]) for k in keys):
+            continue
+        done = pickup.merge_finished(store, group, [], sessions=sessions, snap=snap, keys=keys)
+        if "error" in done:
+            say(f"{group} on autopilot: its ready sub-stories weren't merged: {done['error']}", once=group)
+            continue
+        for k in done["merging"]:
+            merges[k] = merges.get(k, 0) + 1
+            latest[k] = {**latest[k], "closing": True}
+        say(f"{group} on autopilot: merging {', '.join(done['merging'])} onto {latest[done['merging'][0]]['base']}, one at a time")
+
+    return said

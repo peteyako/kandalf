@@ -7,7 +7,7 @@ wording (`parse`, `splitCard`, `tileFacts` there), so each rule that is written 
 holds both readers to the same cases (test_tiles.TileCases, test_page.js).
 
     parse(store, text)      every tile of a board file, as Tile
-    model(md), base(md), is_task(md), due(md), tests(md), repos(md), sessions(md), ready(md), decision(md), options(md), opted_out(md)
+    model(md), base(md), is_task(md), autopilot(md), due(md), tests(md), repos(md), sessions(md), ready(md), decision(md), options(md), opted_out(md)
                             what one attribute line of a tile says
     is_pickup_column, is_decision_column, is_parked_column
                             whether a column's name says it is the pickup column, a decision column or a parked column
@@ -53,6 +53,8 @@ MODEL_RE = re.compile(r"^[ \t]+model:[ \t]*`?([A-Za-z0-9][A-Za-z0-9._\[\]-]*)`?\
 # A tile picks the branch its story is cut from and merged into with a line of its own, "Base: feature-x".
 BASE_RE = re.compile(r"^[ \t]+base:[ \t]*`?([A-Za-z0-9_][A-Za-z0-9._/-]*?)`?\.?[ \t]*$", re.I | re.M)  # same in board.html (BASE_RE there)
 TASK_RE = re.compile(r"^[ \t]+task\.?[ \t]*$", re.I | re.M)  # same in board.html (TASK_RE there)
+# A tile says its story runs to done without a person with a line of its own, "Autopilot".
+AUTOPILOT_RE = re.compile(r"^[ \t]+autopilot\.?[ \t]*$", re.I | re.M)  # same in board.html (AUTOPILOT_RE there)
 DUE_RE = re.compile(r"^[ \t]+due:[ \t]*`?(\d{4}-\d\d-\d\d)`?\.?[ \t]*$", re.I | re.M)  # same in board.html (DUE_RE there)
 # A tile says how much of the suite its merge runs with a line of its own, "Tests: full" or "Tests: affected".
 TESTS_RE = re.compile(r"^[ \t]+tests:[ \t]*`?(full|affected)`?\.?[ \t]*$", re.I | re.M)  # same in board.html (TESTS_RE there)
@@ -283,6 +285,12 @@ def base(md: str):
 def is_task(md: str) -> bool:
     """Whether the tile's own text has a "Task" line: a tile that is never given to an agent."""
     return bool(TASK_RE.search(md or ""))
+
+
+def autopilot(md: str) -> bool:
+    """Whether md has an "Autopilot" line: the story, and every sub-story under it, runs to done
+    without a person (autopilot.py). Given a family text, a master's line counts for its sub-story."""
+    return bool(AUTOPILOT_RE.search(md or ""))
 
 
 def due(md: str):
@@ -657,7 +665,7 @@ SUBTASK_RE = re.compile(r"^([ \t]+)[-*] \[[ xX]\] ")
 # Where a tile's description ends: its first sub-task, session, status, ready, options, decision,
 # handoff or archive-stamp line.
 DESCRIPTION_END_RE = re.compile(r"^[ \t]+(?:[-*] \[[ xX]\] |\*\*Status|\*\*Ready for review|Ready for review|\*\*Options|\*\*Decision|Handoff:|Archived )")
-_ATTRIBUTE_RES = (DOMAIN_RE, REPOS_RE, MODEL_RE, BASE_RE, TESTS_RE, SESSIONS_RE)
+_ATTRIBUTE_RES = (DOMAIN_RE, REPOS_RE, MODEL_RE, BASE_RE, TESTS_RE, SESSIONS_RE, AUTOPILOT_RE)
 _NO_PICKUP_RE = re.compile(r"[ \t]*\bno pickup\b[.,;]?", re.I)
 
 
@@ -1067,15 +1075,17 @@ class Snapshot:
 
     def index(self) -> dict:
         """{"KEY-NN": {"title", "file", "column", "done", "parent", "mentions", "blockers",
-        "decision", "tests", "domain", "task", "rev"}} for every keyed tile. done: in a Done column,
+        "decision", "tests", "domain", "task", "autopilot", "base", "rev"}} for every keyed tile. done: in a Done column,
         or in the archive log. parent: the master it says it is part of, or None. mentions: the other keys
         its text names, sorted. blockers: the keys its own text says block it. decision: its
         last decision line, as {"date", "text"}, or None. tests: its own "Tests:" value.
-        domain: its own "Domain:" value. task: its own text has a "Task" line. rev: a short hash of
+        domain: its own "Domain:" value. task: its own text has a "Task" line. autopilot: its own
+        text has an "Autopilot" line. base: its own "Base:" branch, or None. rev: a short hash of
         the tile's text, which a request that acts on the tile sends back to say what it read."""
         return {k: {"title": t.title, "file": name, "column": t.column, "done": t.done,
                     "parent": self._parent[k], "mentions": t.mentions, "blockers": t.blockers,
                     "decision": decision(t.text), "tests": tests(t.text), "domain": domain(t.text),
+                    "autopilot": autopilot(t.text), "base": base(t.text),
                     "task": is_task(t.text), "rev": hashlib.sha1(t.text.encode("utf-8")).hexdigest()[:12]}
                 for k, (name, t) in self._at.items()}
 

@@ -40,6 +40,12 @@
     {"kind": "domain", "line": "  Domain:", "value": null},
     {"kind": "domain", "line": "  The domain: billing and payouts", "value": null},
     {"kind": "domain", "line": "  Domain: -x", "value": null},
+    {"kind": "autopilot", "line": "  Autopilot", "value": true},
+    {"kind": "autopilot", "line": "  autopilot.", "value": true},
+    {"kind": "autopilot", "line": "\tAUTOPILOT", "value": true},
+    {"kind": "autopilot", "line": "Autopilot", "value": false},
+    {"kind": "autopilot", "line": "  Autopilot (2026-12-11): this story runs without a person.", "value": false},
+    {"kind": "autopilot", "line": "  No autopilot", "value": false},
     {"kind": "tests", "line": "  Tests: full", "value": "full"},
     {"kind": "tests", "line": "  Tests: Full", "value": "full"},
     {"kind": "tests", "line": "  tests: `affected`.", "value": "affected"},
@@ -260,5 +266,14 @@
     {"index": {"PLN-40": {"title": "x", "parent": null, "domain": "billing"}, "PLN-41": {"title": "y", "parent": null, "domain": "Billing"}, "PLN-42": {"title": "z", "parent": "PLN-99", "domain": null}}, "domains": {"PLN-40": "billing", "PLN-41": "billing", "PLN-42": ""}},
     {"index": {"PLN-50": {"title": "x", "parent": "PLN-51", "domain": null}, "PLN-51": {"title": "y", "parent": "PLN-50", "domain": null}}, "domains": {"PLN-50": "", "PLN-51": ""}},
     {"index": {"PLN-60": {"title": "Admin: users", "parent": null, "domain": null}, "PLN-61": {"title": "Admin: roles", "parent": null, "domain": null}, "PLN-62": {"title": "Admin: audit", "parent": null, "domain": null}}, "domains": {"PLN-60": "Admin", "PLN-61": "Admin", "PLN-62": "Admin"}}
+  ],
+  "autopilot": [
+    {"board": "## In flight\n\n- [ ] PLN-70 **Master.**\n  Autopilot\n- [ ] PLN-71 **Sub.**\n  Part of PLN-70.\n- [ ] PLN-72 **Sub of sub.**\n  Part of PLN-71.\n- [ ] PLN-80 **Other master.**\n  Autopilot (2026-12-11): this story runs without a person.\n- [ ] PLN-81 **Its sub.**\n  Part of PLN-80.\n- [ ] PLN-82 **Own line.**\n  Part of PLN-80.\n  autopilot.\n", "key": "PLN-70", "value": true, "why": "its own line"},
+    {"board": "## In flight\n\n- [ ] PLN-70 **Master.**\n  Autopilot\n- [ ] PLN-71 **Sub.**\n  Part of PLN-70.\n- [ ] PLN-72 **Sub of sub.**\n  Part of PLN-71.\n- [ ] PLN-80 **Other master.**\n  Autopilot (2026-12-11): this story runs without a person.\n- [ ] PLN-81 **Its sub.**\n  Part of PLN-80.\n- [ ] PLN-82 **Own line.**\n  Part of PLN-80.\n  autopilot.\n", "key": "PLN-71", "value": true, "why": "its master's line"},
+    {"board": "## In flight\n\n- [ ] PLN-70 **Master.**\n  Autopilot\n- [ ] PLN-71 **Sub.**\n  Part of PLN-70.\n- [ ] PLN-72 **Sub of sub.**\n  Part of PLN-71.\n- [ ] PLN-80 **Other master.**\n  Autopilot (2026-12-11): this story runs without a person.\n- [ ] PLN-81 **Its sub.**\n  Part of PLN-80.\n- [ ] PLN-82 **Own line.**\n  Part of PLN-80.\n  autopilot.\n", "key": "PLN-72", "value": true, "why": "a master's master's line"},
+    {"board": "## In flight\n\n- [ ] PLN-70 **Master.**\n  Autopilot\n- [ ] PLN-71 **Sub.**\n  Part of PLN-70.\n- [ ] PLN-72 **Sub of sub.**\n  Part of PLN-71.\n- [ ] PLN-80 **Other master.**\n  Autopilot (2026-12-11): this story runs without a person.\n- [ ] PLN-81 **Its sub.**\n  Part of PLN-80.\n- [ ] PLN-82 **Own line.**\n  Part of PLN-80.\n  autopilot.\n", "key": "PLN-80", "value": false, "why": "a line that only starts with the word"},
+    {"board": "## In flight\n\n- [ ] PLN-70 **Master.**\n  Autopilot\n- [ ] PLN-71 **Sub.**\n  Part of PLN-70.\n- [ ] PLN-72 **Sub of sub.**\n  Part of PLN-71.\n- [ ] PLN-80 **Other master.**\n  Autopilot (2026-12-11): this story runs without a person.\n- [ ] PLN-81 **Its sub.**\n  Part of PLN-80.\n- [ ] PLN-82 **Own line.**\n  Part of PLN-80.\n  autopilot.\n", "key": "PLN-81", "value": false, "why": "its master isn't on autopilot"},
+    {"board": "## In flight\n\n- [ ] PLN-70 **Master.**\n  Autopilot\n- [ ] PLN-71 **Sub.**\n  Part of PLN-70.\n- [ ] PLN-72 **Sub of sub.**\n  Part of PLN-71.\n- [ ] PLN-80 **Other master.**\n  Autopilot (2026-12-11): this story runs without a person.\n- [ ] PLN-81 **Its sub.**\n  Part of PLN-80.\n- [ ] PLN-82 **Own line.**\n  Part of PLN-80.\n  autopilot.\n", "key": "PLN-82", "value": true, "why": "its own line, under a master that isn't"},
+    {"board": "## In flight\n\n- [ ] PLN-61 **Sub.**\n  Part of PLN-60.\n", "plan": "## Feature\n\n- [ ] PLN-60 **Master.**\n  Autopilot\n", "key": "PLN-61", "value": true, "why": "its master's line, on the Plan board"}
   ]
 }

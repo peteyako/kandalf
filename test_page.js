@@ -20,7 +20,7 @@ const page = new Function(
    let MODELS = ["opus", "sonnet"];
    const localStorage = null;  // the page's remembered settings: none here
    ${html.slice(start, end)}
-   return { minId, toggledMin, foldable, foldedAll, foldButton, columnHeadHTML, cardMarkdown, movesWith, blockedBy, decisionLine, decisionOf, isDecisionCol, splitCard, sessionsOf, readyLine, inline, keyLinks, tileFacts, tileIndex, kidsOf, blocking, decisionsFor, blocksOf, inRing, optionsOf, draftOf, draftTag, optionRows, useText, faceBody, onlyOptionsDiffer, sectionIdMap, subTaskLines, pollsFor, blockerLines, blockerRowsHTML, answerKey, relatedTo, whereLabel, columnLayout, foldedTree, cardKey, sessionLine, storyParts, parse, modelOf, taskOf, dueOf, isTask, scrollPlaces, buildState, buildStats, withModel, withTask, withDue, taskBoxState, dialogPlain, baseOf, withBase, testsOf, withTests, inheritedTests, versionLabel, reposOf, withRepos, statusLine, readyLine, handoffLine, statusParts, statusToast, noteParts, pickupHintShows, readsAsBoard, pickupTag, sessionHTML, wakeButton, queueButton, sessionState, wantsReply, canMessage, jobView, draftView, cardLook, replyHTML, mergeAllHTML, mergesInto, isPickupColumn, serialize, isDoneCol, isParkedCol, parkedOnBuild, columnKindAttr, cardStance, STATS, parkedLine, dropAsksToMerge, squashWaits, parkedHTML, replyDrafts, withParkedColumn, settingsHTML, settingsChanges, modelField, domainOf, domainName, tileDomains, mapGraph, mapLayout, mapStats, mapHideDone, mapToggle, mapShiftClick, combineShown, combineBody, combineDeleteNote, combineTitleHTML, suggestionFor, enterCommits, switchFills, mapKeepShown, mapBoxed, mapRegionAt, mapFiling, mapFiledText, mapPending, mapWithPending, mapSpelt, mapUndoable, organizeReviewHTML, organizeSend, organizeChangedText, organizeFiledText, splitLabel, splitReviewHTML, splitSend, splitCreatedText, splitOffered, dueLook, dueTag, taskTag, cardPlain, dueSortKey: c => SORTS.due(c), DUE_SOON_DAYS, agentMark, columnKind, kindTaken, doubledKinds, boardNames, boardLabel, ownName, pickable, boardOrder, renamingNotice, renamingHTML, namesMoved,
+   return { minId, toggledMin, foldable, foldedAll, foldButton, columnHeadHTML, cardMarkdown, movesWith, blockedBy, decisionLine, decisionOf, isDecisionCol, splitCard, sessionsOf, readyLine, inline, keyLinks, tileFacts, tileIndex, kidsOf, blocking, decisionsFor, blocksOf, inRing, optionsOf, draftOf, draftTag, optionRows, useText, faceBody, onlyOptionsDiffer, sectionIdMap, subTaskLines, pollsFor, blockerLines, blockerRowsHTML, answerKey, relatedTo, whereLabel, columnLayout, foldedTree, cardKey, sessionLine, storyParts, parse, modelOf, taskOf, dueOf, isTask, scrollPlaces, buildState, buildStats, withModel, withTask, withDue, taskBoxState, dialogPlain, baseOf, withBase, testsOf, withTests, inheritedTests, autopilotOf, withAutopilot, inheritedAutopilot, inheritedBase, versionLabel, reposOf, withRepos, statusLine, readyLine, handoffLine, statusParts, statusToast, noteParts, pickupHintShows, readsAsBoard, pickupTag, sessionHTML, wakeButton, queueButton, sessionState, wantsReply, canMessage, jobView, draftView, cardLook, replyHTML, mergeAllHTML, mergesInto, isPickupColumn, serialize, isDoneCol, isParkedCol, parkedOnBuild, columnKindAttr, cardStance, STATS, parkedLine, dropAsksToMerge, squashWaits, parkedHTML, replyDrafts, withParkedColumn, settingsHTML, settingsChanges, modelField, domainOf, domainName, tileDomains, mapGraph, mapLayout, mapStats, mapHideDone, mapToggle, mapShiftClick, combineShown, combineBody, combineDeleteNote, combineTitleHTML, suggestionFor, enterCommits, switchFills, mapKeepShown, mapBoxed, mapRegionAt, mapFiling, mapFiledText, mapPending, mapWithPending, mapSpelt, mapUndoable, organizeReviewHTML, organizeSend, organizeChangedText, organizeFiledText, splitLabel, splitReviewHTML, splitSend, splitCreatedText, splitOffered, dueLook, dueTag, taskTag, cardPlain, dueSortKey: c => SORTS.due(c), DUE_SOON_DAYS, agentMark, columnKind, kindTaken, doubledKinds, boardNames, boardLabel, ownName, pickable, boardOrder, renamingNotice, renamingHTML, namesMoved,
             setNames: n => applyNames(n),
             setRepos: list => { STORE_REPOS = list; },
             setTrunk: name => { STORE_TRUNK = name; },
@@ -1063,6 +1063,7 @@ const READERS = {
   model: md => page.modelOf(md) || null,
   base: md => page.baseOf(md) || null,
   task: md => page.taskOf(md),
+  autopilot: md => page.autopilotOf(md),
   due: md => page.dueOf(md),
   tests: md => page.testsOf(md) || null,
   domain: md => page.domainOf(md) || null,
@@ -2394,4 +2395,40 @@ test("Park shows beside the session's buttons of any story in flight, at work or
   assert.ok(!flight({ state: "idle" }, { enabled: false }).includes('data-act="park"'));
   assert.ok(!flight({ state: "paused", parked: true }, { column: "Parked" }).includes('data-act="park"'));
   assert.ok(!flight({ state: "idle" }, { column: "Done" }).includes('data-act="park"'));
+});
+
+test("the Autopilot box writes its line and a Base line for a tile with none, and takes only its own line off", () => {
+  const on = page.withAutopilot("PLN-07 **One.**\n  Some words.\n  - [ ] **Step.**", true);
+  assert.equal(on, "PLN-07 **One.**\n  Some words.\n  Autopilot\n  Base: autopilot/pln-07\n  - [ ] **Step.**");
+  assert.equal(page.autopilotOf(on), true);
+  assert.equal(page.withAutopilot(on, false), "PLN-07 **One.**\n  Some words.\n  Base: autopilot/pln-07\n  - [ ] **Step.**");
+});
+
+test("the Autopilot box keeps a tile's own Base, and writes none when a master has one", () => {
+  assert.equal(page.withAutopilot("- [ ] PLN-07 **One.**\n  Base: demo", true), "- [ ] PLN-07 **One.**\n  Base: demo\n  Autopilot");
+  assert.equal(page.withAutopilot("- [ ] PLN-07 **One.**", true, "demo"), "- [ ] PLN-07 **One.**\n  Autopilot");
+});
+
+test("each autopilot case in tile_cases.json: the dialog's box is ticked for its own line or a master's", () => {
+  for (const c of CASES.autopilot) {
+    // A master on the Plan board reaches the page through the server's index, as tiles.py's Snapshot.index gives it.
+    const elsewhere = {};
+    if (c.plan) for (const [i, line] of c.plan.split("\n").entries()) {
+      const m = line.match(/^- \[ \] (\S+) \*\*(.*?)\.?\*\*/);
+      if (m) elsewhere[m[1]] = { title: m[2], file: "plan.md", column: "Feature", done: false, parent: null, mentions: [], blockers: [],
+                                 autopilot: page.autopilotOf(c.plan.split("\n").slice(i).join("\n").split("\n- ")[0]) };
+    }
+    page.open("build.md", c.board, elsewhere);
+    const lines = c.board.split("\n"), at = lines.findIndex(l => l.startsWith(`- [ ] ${c.key} `));
+    const own = [lines[at].replace(/^- \[ \] /, "")];
+    for (let i = at + 1; i < lines.length && /^\s+\S/.test(lines[i]); i++) own.push(lines[i]);
+    const md = own.join("\n");
+    assert.equal(page.autopilotOf(md) || page.inheritedAutopilot(md), c.value, `${c.key}: ${c.why}`);
+  }
+});
+
+test("the Autopilot box finds a master's Base on another board, from the server's index", () => {
+  page.open("build.md", "## In flight\n\n- [ ] PLN-02 **Step.**\n  Part of PLN-01.\n", { "PLN-01": { title: "M", file: "plan.md", column: "Feature", done: false, parent: null, mentions: [], blockers: [], base: "demo", autopilot: true } });
+  assert.equal(page.inheritedBase("PLN-02 **Step.**\n  Part of PLN-01."), "demo");
+  assert.equal(page.inheritedAutopilot("PLN-02 **Step.**\n  Part of PLN-01."), true);
 });

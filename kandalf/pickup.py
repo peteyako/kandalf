@@ -150,9 +150,13 @@ def entered(prev, tiles, sessions: int = 2) -> list:
         if key in masters or reader.opted_out(text) or is_task(by_key, key) or by_key[key].get("blocked"):
             continue
         job = {"key": key, "title": by_key[key]["title"], "with": [], "text": text}
-        base = reader.base(text)
+        whole = text + "\n" + (by_key[key].get("context") or "")  # a master outside In flight counts too, on autopilot
+        on = reader.autopilot(whole)
+        base = reader.base(whole if on else text)
         if base:
             job["base"] = base
+        if on:  # its own Autopilot line or a master's: autopilot.py drives it
+            job["autopilot"] = True
         if by_key[key].get("context"):  # its master isn't in flight: its tile is given to read, and nothing more
             job.update(of=by_key[key]["of"], context=by_key[key]["context"])
         if by_key[key].get("decisions"):  # what was decided for the story, kept apart from its master's tile
@@ -365,6 +369,43 @@ def tests_paragraph(job) -> str:
             f"runs nightly, and after a merge from the board when the store or the tile asks for it.")
 
 
+AUTOPILOT = """
+
+Autopilot: {key} is on autopilot (its tile or a master's has an Autopilot line). Nobody is watching it and nobody will answer a question, so never stop to ask one, and don't wait in plan mode or on a question prompt. Where you would ask the person, decide it yourself: take what the plan doc, this repo's docs and the decisions already on these tiles lean toward, the smallest change that keeps the plan's intent, and of two such the one that is cheaper to undo. Write each answer on your own tile, as an indented line of its own, before you act on it: `**Decision YYYY-MM-DD:** <the question, as you would have asked it>: <your answer>, because <why>. Also considered: <the other options>.` Then carry on. Something that needs the person's permission (a push, production, {anywhere}, taking a "No pickup" off a tile) isn't yours to do on autopilot: leave it undone, say so on the "Handoff:" line, and carry on with the rest. {landing}
+
+If tiles say they are part of {key} (sub-stories, on the Build board, the Plan board or the archive log) and every one of them is done, they have landed on {base}, and your work is the report. Gather every Decision line on them, and on {key}, into a section `## Questions answered by Claude` of {key}'s plan doc (make the doc, filed as the Build board's header says, if there is none), numbered Q1, Q2 and on in the order they were made and never renumbered: for each, the question, the answer and why, the options also considered, the commits that carry it, what a change would cost (cheap, moderate or expensive), and the earlier answers it rests on. Above it, a section `## Autopilot report`: what landed on {base}, story by story, with its commits and the tests that ran; the full suite's result, if a merge ran it; what was left for the person (permissions, tiles that say No pickup, blockers outside the story) and what didn't finish. Then write your Ready for review line: the report in a few lines, a link to it, and that the person can reply on this tile to change any answer ("Q3: the other option"). Don't merge {base} anywhere.
+
+If the person replies to change answers, never rewrite an answer in the log: add `**Changed YYYY-MM-DD:** <their answer>. Follow-up: <key>.` under it, and check which later answers rested on it. File each change as a new sub-story at the top of the Build board's In flight column, saying it is part of {key}, with the person's answer as its Decision line and a Base line naming {base}; group changes to the same code into one sub-story and keep the rest apart. Then stop: the board runs them, lands them, and tells you when to bring the report up to date."""
+
+
+def autopilot_paragraph(store, job) -> str:
+    """What a session on autopilot is told after the house rules (AUTOPILOT), or "" for one that isn't.
+    A story with no Base line is told its landing is the person's: autopilot never merges into the trunk."""
+    if not job.get("autopilot"):
+        return ""
+    base = job.get("base")
+    if base:
+        return AUTOPILOT.format(key=job["key"], base=base, anywhere=f"a merge anywhere but {base}",
+                                landing=f"When you are ready for review, the board lands the story on {base} itself; don't do it yourself.")
+    return AUTOPILOT.format(key=job["key"], base="its Base branch", anywhere="any merge",
+                            landing="This story has no Base line, and autopilot never merges into the trunk, so landing it is the person's: say so on your Ready for review line.")
+
+
+def autopilot_base(store, job, repos) -> list:
+    """Cut an autopilot story's Base branch from each repo's trunk where the repo hasn't it yet, so its
+    sessions are cut from, and the board lands them on, that branch and never the trunk (story_trunk).
+    The lines to say on the console."""
+    base, said = job.get("base"), []
+    if not job.get("autopilot") or not base:
+        return said
+    for repo in repos:
+        if not stores.has_branch(repo.path, base):
+            run = subprocess.run(["git", "-C", str(repo.path), "branch", base, repo.trunk], capture_output=True, text=True, timeout=30)
+            said.append(f"{job['key']} is on autopilot: cut {base} from {repo.trunk} in {repo.name}" if run.returncode == 0
+                        else f"{job['key']} is on autopilot, but {base} could not be cut from {repo.trunk} in {repo.name}: {run.stderr.strip()}")
+    return said
+
+
 def prompt(store, job, branch_name: str, path: Path, again: bool = False) -> str:
     """What a new session is told. again: an earlier session on this tile can't be resumed,
     and this one takes over from what it left on the tile and the branch; "paused": that
@@ -414,7 +455,7 @@ Before anything else, check nobody else has this: if the tile already notes a di
 
 Follow this repo's CLAUDE.md and the filing rules in the header of {store.build}, the Build board. Read the plan doc the tile links, if it links one.
 
-{handoff(store, job['key'])}{tests_paragraph(job)}
+{handoff(store, job['key'])}{tests_paragraph(job)}{autopilot_paragraph(store, job)}
 
 When every sub-task is ticked and every gate this repo asks for has passed, mark the story ready: add one indented line to the tile, starting `**Ready for review:**`, with the gate results, how many commits are on the branch, and what the reviewer should look at first. That line is what makes the board outline the tile for review; take it off again if you go back to work on the story. Then stop. Don't merge, don't squash, don't push, and don't move the tile to Done: those are the reviewer's to do."""
 
@@ -574,6 +615,8 @@ def start(store, job, again: bool = False, told: str = None) -> dict:
     repos, error = resolve_repos(store, job.get("want"))
     if error:
         return {"state": "failed", "error": error}
+    for line in autopilot_base(store, job, repos):
+        log(line)
     try:
         cuts, name = prepare_all(store, job, repos)
     except (OSError, RuntimeError, subprocess.SubprocessError) as e:
@@ -1468,7 +1511,7 @@ def _step_run(store, state, master: str, flying, index: dict, latest: dict, sess
         log(f"{master}: merged {', '.join(run['merged']) or 'nothing'}" + (f"; left out {left}" if left else ""))
 
 
-def merge_finished(store, master: str, steps, *, sessions: Sessions = SESSIONS, snap=None) -> dict:
+def merge_finished(store, master: str, steps, *, sessions: Sessions = SESSIONS, snap=None, keys=None) -> dict:
     """The Merge finished sub-stories button on a master's tile: merge each of its sub-stories
     whose session is ready for review and not at work (ledger.merge_offers), one at a time, in
     merge_order, each told the steps (MERGE_STEPS) beside its merge. The first is sent its merge
@@ -1485,9 +1528,10 @@ def merge_finished(store, master: str, steps, *, sessions: Sessions = SESSIONS, 
         if run and run["state"] == "merging":
             return {"error": f"already merging {run['current']}"}
         offer = ledger.merge_offers(state["jobs"], state.get("merges", {}), store.num, state.get("inflight") or []).get(master)
-        if not offer or not offer["ready"]:
+        ready = [k for k in (offer or {}).get("ready", []) if keys is None or k in keys]  # keys: only these (autopilot's)
+        if not ready:
             return {"error": f"none of {master}'s sub-stories is ready to merge"}
-        order = merge_order(store, offer["ready"], snap)
+        order = merge_order(store, ready, snap)
         log(ledger.merges_start(state, master, order, steps))
         _step_run(store, state, master, {t["key"] for t in snap.in_flight()}, snap.index(),
                   {j["key"]: j for j in state["jobs"]}, sessions, snap)

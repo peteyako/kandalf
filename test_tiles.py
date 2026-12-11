@@ -463,7 +463,7 @@ class SnapshotTests(unittest.TestCase):
         index = self.snap.index()
         self.assertEqual({k: v for k, v in index["PLN-83"].items() if k != "rev"}, {"title": "Master", "file": "build.md", "column": "In flight", "done": False,
                                            "parent": None, "mentions": [], "blockers": [], "decision": None,
-                                           "tests": "full", "domain": None, "task": False})
+                                           "tests": "full", "domain": None, "task": False, "autopilot": False, "base": None})
         self.assertEqual((index["PLN-41"]["file"], index["PLN-41"]["done"], index["PLN-41"]["tests"]),
                          (tiles.ARCHIVE_LOG, True, "affected"))
         self.assertIsNone(index["PLN-80"]["tests"])  # its own line only: the master's is for nearest()
@@ -622,7 +622,7 @@ class OldNames(unittest.TestCase):
 
 
 CASES = json.loads((HERE / "tile_cases.json").read_text(encoding="utf-8"))  # test_page.js runs the same file
-READERS = {"model": tiles.model, "base": tiles.base, "task": tiles.is_task, "due": tiles.due, "tests": tiles.tests, "domain": tiles.domain, "repos": tiles.repos,
+READERS = {"model": tiles.model, "base": tiles.base, "task": tiles.is_task, "autopilot": tiles.autopilot, "due": tiles.due, "tests": tiles.tests, "domain": tiles.domain, "repos": tiles.repos,
            "sessions": tiles.sessions, "ready": tiles.ready, "decision": tiles.decision}
 
 
@@ -724,3 +724,17 @@ class TileCases(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AutopilotCases(unittest.TestCase):
+    """The "autopilot" cases in tile_cases.json: which in-flight tiles are on autopilot, their own
+    line or a master's. test_page.js reads the same cases through the dialog's box."""
+
+    def test_each_case(self):
+        from kandalf import autopilot
+        store = stores.Store(tempfile.mkdtemp())
+        for c in CASES["autopilot"]:
+            files = {store.build: c["board"], **({store.plan: c["plan"]} if c.get("plan") else {})}
+            by_key = {t["key"]: t for t in tiles.Snapshot(store, files).in_flight()}
+            self.assertEqual(autopilot.on_autopilot(by_key, c["key"]), c["value"], f'{c["key"]}: {c["why"]}')
+

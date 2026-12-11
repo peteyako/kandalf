@@ -231,6 +231,16 @@ One tile works at a time unless `"parallel"` in `board.json` allows more. When t
 
 **Tests.** A session runs only the tests for what it changes. The full suite runs on the trunk after a merge from the board, before anything is pushed, when the store (`fullSuiteOnMerge`) or the tile (`Tests: full`) asks for it. It shows as a **Full suite** sub-task on the story's tile. For a sub-story it runs only when it's the last of its master's, and goes on the master's tile.
 
+### Autopilot
+
+Tick **Autopilot** in a story's dialog and walk away: the story and every sub-story under it run to done without you. It writes an `Autopilot` line on the tile, and a `Base: autopilot/<key>` line too when the story has no Base of its own or from a master: autopilot lands work only on a Base branch, never on the trunk. The board cuts that branch from the trunk when the first session starts.
+
+- **Questions.** Each session is told nobody will answer: where it would ask you, it decides with its own recommendation and writes the answer on its tile as a `**Decision YYYY-MM-DD:**` line, then carries on. Anything that needs your permission (a push, production, a merge anywhere but Base, taking a `No pickup` off a tile) is left undone and said on its Handoff line.
+- **Keeping it going.** At each look the board tells a session that stopped without finishing to decide and carry on (at once when it asked something or was interrupted, after five minutes idle otherwise, so one waiting on its own command isn't stopped), and restarts one that is gone. A story nudged eight times with nothing changing on its tile, or whose merge didn't land three times, is left to you, said once on the console. What autopilot did is kept in the board's job ledger, so a restarted server carries on where it was.
+- **Landing.** A master's ready sub-stories on autopilot are merged by its **Merge finished sub-stories** run: one at a time, each rebased onto the Base the one before it moved, so sub-stories finished together don't conflict past repair. A ready story on its own is sent its merge. Only one merge onto a Base is under way at once. A merge that didn't land is sent back to its session to fix. Nothing is squashed or pushed, and a story is merged only when it was cut from its own Base, never from the trunk.
+- **The report.** Once every sub-story has landed, the master's session (pickup starts one, as it always does) gathers the decision lines into a numbered `## Questions answered by Claude` log in the plan doc, Q1, Q2 and on, with what each would cost to change, writes an `## Autopilot report` above it, and marks the master ready. Base isn't merged anywhere: that's yours.
+- **Changing an answer.** Reply on the master's tile, e.g. "Q3: the other option". Its session marks the change in the log and files it as a new sub-story with your answer as its decision; autopilot runs and lands it like the others, then tells the master to bring its report up to date.
+
 ### Stats
 
 While pickup is on, a strip under the Build board's header counts the stories:
@@ -337,6 +347,7 @@ Write these in a tile and the board acts on them.
 | `Model: sonnet` (own line) | The model for this story's session: an alias or a full model id. |
 | `Base: feature-x` (own line) | The branch this story is cut from and merged into, instead of the trunk, in each repo that has it. The dialog's Base field writes it. A sub-story takes its master's. |
 | `Domain: Admin` (own line) | The part of the product the story is in. The map groups stories by it, and filing a story on the map writes it. A sub-story takes its master's. |
+| `Autopilot` (own line) | The story and its sub-stories run to done without a person ([Autopilot](#autopilot)). The dialog's **Autopilot** box writes and removes it. A sub-story takes its master's. |
 | `Tests: full` (own line) | A merge of this story from the board runs the full suite on the trunk afterwards. `Tests: affected` says not to, whatever the store's `fullSuiteOnMerge`. The dialog's **Full suite on merge** box writes and removes the line. A sub-story takes its master's. |
 | `Repos: api, web` (own line) | The repos this story works in. The session starts in the first one. Without the line, it's the main repo. The dialog's Repos boxes write it. A sub-story takes its master's. |
 | `Sessions: 3` (own line, on a master) | How many sub-stories have a session at work at once, instead of the store's `"sessions"`. |
@@ -489,6 +500,7 @@ kandalf/
   tiles.py                reads and edits board markdown: tiles, their attribute lines, the session line, and a
                           snapshot of the Build board, the Plan board and the archive log (index, lineage, In flight tiles)
   pickup.py               hands a tile in In flight to an agent
+  autopilot.py            runs a story on autopilot to done: nudges, restarts and merges onto its Base, each look
   drafts.py               drafts a decision's options: the research doc's reading, the draft's session and worktree
   organize.py             the map's Organize: the stories sorted, the prompt, ORGANIZE.md's reading, the run's session and worktree
   split.py                a card's Split: the story read, the prompt, SPLIT.md's reading, the run (organize's lifecycle, its own slot)

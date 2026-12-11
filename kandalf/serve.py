@@ -76,6 +76,7 @@ from . import store as stores  # noqa: E402  which store, and its settings
 from . import tiles as reader  # noqa: E402  what the board's markdown says
 from . import stamp, __version__  # noqa: E402  which kandalf this is, for the page's corner
 from . import settings  # noqa: E402  the settings panel's rules
+from . import autopilot  # noqa: E402  stories run to done without a person
 
 HERE = Path(__file__).resolve().parent
 BUILD = stamp.info(HERE, __version__)  # once, at the server's start: a checkout's build time is when it started
@@ -902,6 +903,7 @@ def watch_turn(store, ctx: dict):
             ctx["seen"], ctx["last"] = at, time.time()
             snap = reader.Snapshot.read(store)
             pickup.tick(store, snap.in_flight(), parked=snap.parked(), sessions=SESSIONS, snap=snap)
+            autopilot.look(store, snap, sessions=SESSIONS)
             tidy_merged_now(store, snap, ctx)
             tidy_stragglers(store, ctx["told"])
         elif at is not None and settled and time.time() - ctx.get("tidied", 0) > pickup.REMOTE_RETRY and pickup.pending(store):

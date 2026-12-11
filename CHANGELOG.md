@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New **Autopilot** box in a story's dialog (an `Autopilot` line): the story and its sub-stories run to done without a person. Sessions decide their own questions and write them on their tiles as decision lines; the board nudges a stopped session, restarts a gone one, and lands ready sub-stories on the story's Base one at a time (never pushed, never on the trunk); the master's session then writes a report with a numbered log of every answer, which you change by replying on its tile. Ticking it on a tile with no Base line writes `Base: autopilot/<key>`, and the board cuts that branch when the first session starts.
 - A master tile's **Merge finished sub-stories to …** button names the branch its sub-stories were cut from and merge into, such as their **Base:** branch, not the master's (or the store's trunk when the master has no **Base:** line). Before, sub-stories based on `demo-world` under a master without a Base line were offered "to dev" and then merged into `demo-world`. The **Merge it now?** question when an unmerged tile is dropped on Done names the branch its story was cut from in the same way.
 - **Promote** sits above **Archive** in the side column, and a tile dropped anywhere on the Promote card is scheduled, not only one dropped on its **To do** row.
 - A master tile's **▸ sub-stories** button is an accent-coloured pill, and its **Master story** line is in the accent colour, so it no longer looks the same as a story's **▸ sub-tasks** button.
