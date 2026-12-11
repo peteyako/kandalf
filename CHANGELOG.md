@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- A master tile's **Merge finished sub-stories to …** button names the branch its sub-stories were cut from and merge into, such as their **Base:** branch, not the master's (or the store's trunk when the master has no **Base:** line). Before, sub-stories based on `demo-world` under a master without a Base line were offered "to dev" and then merged into `demo-world`.
+- A master tile's **Merge finished sub-stories to …** button names the branch its sub-stories were cut from and merge into, such as their **Base:** branch, not the master's (or the store's trunk when the master has no **Base:** line). Before, sub-stories based on `demo-world` under a master without a Base line were offered "to dev" and then merged into `demo-world`. The **Merge it now?** question when an unmerged tile is dropped on Done names the branch its story was cut from in the same way.
 - **Promote** sits above **Archive** in the side column, and a tile dropped anywhere on the Promote card is scheduled, not only one dropped on its **To do** row.
 - A master tile's **▸ sub-stories** button is an accent-coloured pill, and its **Master story** line is in the accent colour, so it no longer looks the same as a story's **▸ sub-tasks** button.
 - Columns are locked: a column's header no longer drags, and its **✎** (rename) and **✕** (delete) buttons are hidden, unless **🔒** in the board's header is clicked to unlock them, so dragging a tile can't move a column by accident. They are locked again on each page load.

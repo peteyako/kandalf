@@ -2014,6 +2014,12 @@ const mergeAllSteps = {};
 // The branches a story's session merges into: the trunk each of its worktrees was cut from, as the job
 // records it (pickup.story_trunk, which reads its Base: line). [] when the job is unknown or kept no repos.
 const storyTrunks = job => [...new Set((job?.repos || []).map(c => c.trunk).filter(Boolean))];
+// What a story's merge goes into, as the page names it: its job's trunk (storyTrunks), "each trunk" when it
+// works in repos with different ones, and when the job doesn't say, base (the tile's Base: branch), else the store's trunk.
+function mergesInto(job, base = "") {
+  const trunks = storyTrunks(job);
+  return trunks.length > 1 ? "each trunk" : trunks[0] || base || STORE_TRUNK;
+}
 function mergeAllHTML(key, base) {
   const offer = key ? pickups.merges?.[key] : undefined;
   if (!offer) return "";
@@ -2045,8 +2051,7 @@ function replyHTML(job) {
     const on = draft.steps.includes(id) && !(parkedSquash && waits);
     return `<label${parkedSquash ? ' title="A parked story is squashed when it is merged"' : ""}><input type="checkbox" data-step="${id}"${parkedSquash ? " data-parked" : ""}${on ? " checked" : ""}${parkedSquash && waits ? " disabled" : ""}> ${label}</label>`;
   };
-  const trunks = storyTrunks(job);
-  const into = trunks.length > 1 ? "each trunk" : esc(trunks[0] || STORE_TRUNK);
+  const into = esc(mergesInto(job));
   // A story with nothing to merge (a master whose sub-stories did the work: pickup.nothing_to_merge) is closed, not merged.
   const closeButton = `<button type="button" data-act="close-story" data-key="${job.key}" title="${esc(`Its branch has nothing to merge. ${AGENT} takes the Ready for review line off and moves the tile to Done, with anything typed above`)}">✓ Close</button>`;
   let steps = "";
@@ -3662,7 +3667,7 @@ boardEl.addEventListener("drop", e => {
 // A tile dropped on Done that isn't merged: ask whether to merge it. Merge sends the reply the card's boxes send and leaves the
 // tile where it is (its session moves it to Done when the merge lands); Just move it does the move the drop would have done.
 async function askToMerge(from, sec, index) {
-  const key = cardKey(from.c), parts = storyParts(from.c, from.s.name), into = parts.base || STORE_TRUNK;
+  const key = cardKey(from.c), into = mergesInto(pickupFor(key), storyParts(from.c, from.s.name).base);
   const box = (id, label) => `<label><input type="checkbox" data-ask-step="${id}"> ${label}</label>`;
   const r = await ask({ title: `Merge ${key}?`, ok: "Merge", alt: "Just move it",
     body: [`${esc(key)} isn't merged into ${esc(into)}. Merge it now?`, `<span class="reply-steps">${box("squash", "Squash")} ${box("push", "Push")}</span>`] });
