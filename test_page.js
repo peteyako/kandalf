@@ -1943,6 +1943,20 @@ test("mergeAllHTML shows the button with the count when sub-stories are ready", 
   assert.match(page.mergeAllHTML("PLN-70", "feature-x"), /to feature-x \(2\)/);  // its Base: branch
 });
 
+test("mergeAllHTML names the branch the sub-stories were cut from, not the master's", () => {
+  page.setTrunk("dev");
+  page.setPickups([{ key: "PLN-90", state: "idle", ready: true, repos: [{ name: "app", trunk: "demo-world" }] },
+                   { key: "PLN-91", state: "idle", ready: true, repos: [{ name: "app", trunk: "demo-world" }] }]);
+  page.setMerges({ "PLN-70": { ready: ["PLN-90", "PLN-91"], skipped: [], run: null } });
+  assert.match(page.mergeAllHTML("PLN-70"), /Merge finished sub-stories to demo-world \(2\)/);  // the master has no Base: line
+  page.setPickups([{ key: "PLN-90", state: "idle", ready: true, repos: [{ name: "app", trunk: "demo-world" }] },
+                   { key: "PLN-91", state: "idle", ready: true, repos: [{ name: "app", trunk: "dev" }] }]);
+  page.setMerges({ "PLN-70": { ready: ["PLN-90", "PLN-91"], skipped: [], run: null } });
+  assert.match(page.mergeAllHTML("PLN-70"), /Merge finished sub-stories to each one's trunk \(2\)/);
+  page.setMerges({ "PLN-70": { ready: [], skipped: [], run: { state: "merging", current: "PLN-90", left: ["PLN-91"], merged: [], steps: [] } } });
+  assert.match(page.mergeAllHTML("PLN-70"), /Merging PLN-90 into demo-world/);
+});
+
 test("mergeAllHTML shows progress and no button while a run is merging", () => {
   page.setPickups([]);
   page.setTrunk("main");

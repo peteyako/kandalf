@@ -2006,13 +2006,20 @@ const canMessage = job => !!job && canDo(job, "reply");
 // The Merge finished sub-stories row on a master's tile (pickup.py: merge_finished), from what
 // the server offers it (pickups.merges, ledger.merge_offers): while a run merges, which one (or
 // which it waits for) and how many are left; otherwise what the last run merged and left out, if
-// it left any out, and the button, with Squash and Push boxes, while sub-stories are ready. base: the master's Base: branch, else the trunk is named.
+// it left any out, and the button, with Squash and Push boxes, while sub-stories are ready. The branch named is the one
+// the sub-stories' worktrees were cut from, which their sessions merge into (storyTrunks): "each one's trunk" when they
+// differ, and when no job says, base (the master's Base: branch), else the store's trunk.
 // mergeAllSteps keeps the boxes ticked, by key, while the board is drawn again.
 const mergeAllSteps = {};
+// The branches a story's session merges into: the trunk each of its worktrees was cut from, as the job
+// records it (pickup.story_trunk, which reads its Base: line). [] when the job is unknown or kept no repos.
+const storyTrunks = job => [...new Set((job?.repos || []).map(c => c.trunk).filter(Boolean))];
 function mergeAllHTML(key, base) {
   const offer = key ? pickups.merges?.[key] : undefined;
   if (!offer) return "";
-  const into = esc(base || STORE_TRUNK), run = offer.run;
+  const run = offer.run;
+  const trunks = [...new Set((run?.state === "merging" ? [run.current] : offer.ready).flatMap(k => storyTrunks(pickupFor(k))))];
+  const into = trunks.length > 1 ? "each one's trunk" : esc(trunks[0] || base || STORE_TRUNK);
   if (run?.state === "merging") {
     const more = run.left.length ? ` · ${run.left.length} more to go` : "";
     const now = run.waiting ? `Waiting for ${run.current} (${esc(run.waiting)})` : `Merging ${run.current} into ${into}`;
@@ -2038,7 +2045,7 @@ function replyHTML(job) {
     const on = draft.steps.includes(id) && !(parkedSquash && waits);
     return `<label${parkedSquash ? ' title="A parked story is squashed when it is merged"' : ""}><input type="checkbox" data-step="${id}"${parkedSquash ? " data-parked" : ""}${on ? " checked" : ""}${parkedSquash && waits ? " disabled" : ""}> ${label}</label>`;
   };
-  const trunks = [...new Set((job.repos || []).map(c => c.trunk).filter(Boolean))];  // the story's own repos' trunks
+  const trunks = storyTrunks(job);
   const into = trunks.length > 1 ? "each trunk" : esc(trunks[0] || STORE_TRUNK);
   // A story with nothing to merge (a master whose sub-stories did the work: pickup.nothing_to_merge) is closed, not merged.
   const closeButton = `<button type="button" data-act="close-story" data-key="${job.key}" title="${esc(`Its branch has nothing to merge. ${AGENT} takes the Ready for review line off and moves the tile to Done, with anything typed above`)}">✓ Close</button>`;
