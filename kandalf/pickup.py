@@ -152,9 +152,11 @@ def entered(prev, tiles, sessions: int = 2) -> list:
         job = {"key": key, "title": by_key[key]["title"], "with": [], "text": text}
         whole = text + "\n" + (by_key[key].get("context") or "")  # a master outside In flight counts too, on autopilot
         on = reader.autopilot(whole)
-        base = reader.base(whole if on else text)
+        base, trunk = reader.base(whole if on else text), reader.trunk(whole if on else text)
         if base:
             job["base"] = base
+        if trunk:  # the branch its autopilot Base is cut from and lands on, instead of the store's trunk
+            job["trunk"] = trunk
         if on:  # its own Autopilot line or a master's: autopilot.py drives it
             job["autopilot"] = True
         if by_key[key].get("context"):  # its master isn't in flight: its tile is given to read, and nothing more
@@ -386,8 +388,24 @@ def board_made(key: str, base) -> bool:
 
 def lands_on_trunk(store, job) -> bool:
     """Whether autopilot lands a job's Base on the trunk once the story is wholly done: the store's
-    "autopilotMerge" is on and the Base is the board's own for this story (board_made), not a master's."""
-    return store.autopilot_merge and board_made(job["key"], job.get("base"))
+    "autopilotMerge" is on, the Base is the board's own for this story (board_made), not a master's, and
+    the branch its Trunk line names, if it has one, is in every repo it works in (trunk_missing)."""
+    return store.autopilot_merge and board_made(job["key"], job.get("base")) and not trunk_missing(store, job)
+
+
+def trunk_missing(store, job) -> list:
+    """The repos a job works in that haven't the branch its Trunk line names, by name: [] for a job with
+    no Trunk line. Autopilot doesn't land such a story's Base anywhere else: landing it is the person's."""
+    trunk = job.get("trunk")
+    if not trunk:
+        return []
+    return [c["name"] for c in _cuts_of(store, job) if not stores.has_branch(repo_path(store, c), trunk)]
+
+
+def land_trunk(store, job, cut):
+    """The branch a job's autopilot Base is cut from and lands on in the repo of cut: its Trunk line's,
+    else the repo's trunk (repo_trunk). None for a repo the store doesn't know."""
+    return job.get("trunk") or repo_trunk(store, cut)
 
 
 def autopilot_paragraph(store, job) -> str:
@@ -403,9 +421,13 @@ def autopilot_paragraph(store, job) -> str:
         landing = f"When you are ready for review, the board lands the story on {base} itself; don't do it yourself."
         report_end = f"Don't merge {base} anywhere."
         master = job.get("master") or job.get("of")
+        onto = job.get("trunk") or "the trunk"
         if on and lands_on_trunk(store, job):
-            landing += f" Once it has landed there and the story is wholly done, the board tells you to land {base} on the trunk it was cut from."
-            report_end = f"Then stop: the board sends you the step that lands {base} on the trunk; don't merge it before that."
+            landing += (f" Once it has landed there and the story is wholly done, the board tells you to land {base} on "
+                        + (f"{onto}, the branch it was cut from." if job.get("trunk") else "the trunk it was cut from."))
+            report_end = f"Then stop: the board sends you the step that lands {base} on {onto}; don't merge it before that."
+        elif on and board_made(key, base):  # its Trunk line names a branch a repo hasn't
+            landing += f" Its Trunk line names {onto}, which isn't a branch in every repo it works in, so landing {base} on it is the person's: say so on your Ready for review line."
         elif on and master and board_made(master, base):
             landing += f" Landing {base} on the trunk comes once every sub-story of {master} is done, and the board sends it to {master}'s session, not yours."
         elif on:
@@ -418,17 +440,25 @@ def autopilot_paragraph(store, job) -> str:
 
 
 def autopilot_base(store, job, repos) -> list:
-    """Cut an autopilot story's Base branch from each repo's trunk where the repo hasn't it yet, so its
-    sessions are cut from, and the board lands them on, that branch and never the trunk (story_trunk).
-    The lines to say on the console."""
-    base, said = job.get("base"), []
+    """Cut an autopilot story's Base branch where a repo hasn't it yet, so its sessions are cut from, and
+    the board lands them on, that branch and never the trunk (story_trunk). It is cut from the branch the
+    story's Trunk line names where the repo has it, else from the repo's trunk, as story_trunk falls back,
+    said on the console (and the story isn't landed on the trunk, trunk_missing). The lines to say."""
+    base, trunk, said = job.get("base"), job.get("trunk"), []
     if not job.get("autopilot") or not base:
         return said
     for repo in repos:
         if not stores.has_branch(repo.path, base):
-            run = subprocess.run(["git", "-C", str(repo.path), "branch", base, repo.trunk], capture_output=True, text=True, timeout=30)
-            said.append(f"{job['key']} is on autopilot: cut {base} from {repo.trunk} in {repo.name}" if run.returncode == 0
-                        else f"{job['key']} is on autopilot, but {base} could not be cut from {repo.trunk} in {repo.name}: {run.stderr.strip()}")
+            there = trunk and stores.has_branch(repo.path, trunk)
+            source = trunk if there else repo.trunk
+            run = subprocess.run(["git", "-C", str(repo.path), "branch", base, source], capture_output=True, text=True, timeout=30)
+            if trunk and not there:
+                said.append(f"{job['key']} is on autopilot, but its Trunk line names {trunk}, which isn't a branch in {repo.name}: "
+                            + (f"cut {base} from {repo.trunk}, and landing it is yours" if run.returncode == 0
+                               else f"{base} could not be cut from {repo.trunk}: {run.stderr.strip()}"))
+            else:
+                said.append(f"{job['key']} is on autopilot: cut {base} from {source} in {repo.name}" if run.returncode == 0
+                            else f"{job['key']} is on autopilot, but {base} could not be cut from {source} in {repo.name}: {run.stderr.strip()}")
     return said
 
 
@@ -615,6 +645,13 @@ def _cuts_of(store, job) -> list:
         return job["repos"]
     main = store.main_repo
     return [{"name": main.name, "worktree": job["worktree"], "trunk": main.trunk}] if job.get("worktree") and main else []
+
+
+def repo_path(store, cut):
+    """Where git reads a cut's repo: the repo itself when the store knows it, else the cut's worktree,
+    which shares its repo's branches (and may be gone once tidied)."""
+    repo = store.repo(cut["name"]) if store.repos else None
+    return repo.path if repo else cut["worktree"]
 
 
 def repo_trunk(store, cut):
@@ -1276,10 +1313,10 @@ def landing_steps(store, job, cuts, snap) -> dict:
     name, in the order they are done: a rebase onto the trunk; a squash into one commit carrying the
     key, if the store's "autopilotSquash" says; the full suite, if full_suite_on_merge says; the trunk
     fast-forwarded; and the trunk pushed, if "autopilotPush" says. In every repo the story works in,
-    each against its own trunk (repo_trunk). snap: the tiles.Snapshot, for the sub-stories the squashed
+    each against its own trunk (land_trunk: the story's Trunk line's, else the repo's). snap: the tiles.Snapshot, for the sub-stories the squashed
     commit names."""
     key, base = job["key"], job["base"]
-    trunks = [(c, repo_trunk(store, c) or store.trunk) for c in cuts]
+    trunks = [(c, land_trunk(store, job, c) or store.trunk) for c in cuts]
     if len(trunks) > 1:
         trunk, ref, tier = "its repo's trunk", "<trunk>", "every test tier each repo has"
         which = " (in each repo its own: " + ", ".join(f"{c['name']} {t}" for c, t in trunks) + ")"
@@ -1345,7 +1382,7 @@ def reply_text(store, job, text: str, actions=(), interrupted: bool = False, sna
     if len(cuts) > 1 and land:  # each repo's cut is from Base, and Base lands on that repo's own trunk
         trunk = ref = job["base"]
         where = ("Do each step in every repo this story works in: "
-                 + ", ".join(f"{c['name']} (Base {job['base']}, trunk {repo_trunk(store, c) or store.trunk}, worktree {c['worktree']})"
+                 + ", ".join(f"{c['name']} (Base {job['base']}, trunk {land_trunk(store, job, c) or store.trunk}, worktree {c['worktree']})"
                              for c in cuts) + ".\n\n")
     elif len(cuts) > 1:
         trunk, ref = "the trunk", "<trunk>"
@@ -2053,24 +2090,25 @@ def _tidy_base(store, job, done=()) -> tuple:
     cuts = _cuts_of(store, job)
     for cut in cuts:
         repo = store.repo(cut["name"])
-        if repo is None or base == repo.trunk:
+        trunk = land_trunk(store, job, cut)  # its Trunk line's branch, else the repo's trunk
+        if repo is None or base in (repo.trunk, trunk):
             continue
         at = f" in {repo.name}" if len(cuts) > 1 else ""
-        tip, trunk_at = _rev(repo.path, f"refs/heads/{base}"), _rev(repo.path, f"refs/heads/{repo.trunk}")
+        tip, trunk_at = _rev(repo.path, f"refs/heads/{base}"), _rev(repo.path, f"refs/heads/{trunk}")
         if not tip:
             continue
         if not trunk_at or not _contained(repo.path, tip, trunk_at):
-            lines.append(f"kept Base {base}{at}: it isn't in {repo.trunk}")
+            lines.append(f"kept Base {base}{at}: it isn't in {trunk}")
             continue
         found = _remote_of(repo.path, base)  # before the delete takes its config
         cut_base = _git(repo.path, "branch", "-D", base)
         if cut_base.returncode != 0:
             lines.append(f"kept Base {base}{at}: {cut_base.stderr.strip() or 'git branch -D failed'}")
             continue
-        lines.append(f"deleted Base {base}{at} (was {tip[:7]}), landed on {repo.trunk}")
+        lines.append(f"deleted Base {base}{at} (was {tip[:7]}), landed on {trunk}")
         gone[repo.name] = tip
         if found:
-            remote[f"{repo.name} {base}"] = {"repo": repo.name, "remote": found, "branch": base, "trunk": repo.trunk,
+            remote[f"{repo.name} {base}"] = {"repo": repo.name, "remote": found, "branch": base, "trunk": trunk,
                                               "tip": tip, "trunk_at": trunk_at}
     return lines, remote, gone, False
 

@@ -52,6 +52,8 @@ REPOS_RE = re.compile(r"^[ \t]+repos?:[ \t]*(\S.*?)\.?[ \t]*$", re.I | re.M)  # 
 MODEL_RE = re.compile(r"^[ \t]+model:[ \t]*`?([A-Za-z0-9][A-Za-z0-9._\[\]-]*)`?\.?[ \t]*$", re.I | re.M)  # same in board.html (MODEL_RE there)
 # A tile picks the branch its story is cut from and merged into with a line of its own, "Base: feature-x".
 BASE_RE = re.compile(r"^[ \t]+base:[ \t]*`?([A-Za-z0-9_][A-Za-z0-9._/-]*?)`?\.?[ \t]*$", re.I | re.M)  # same in board.html (BASE_RE there)
+# An autopilot story names the branch it is cut from and lands on, instead of the store's trunk, with a line of its own, "Trunk: release".
+TRUNK_RE = re.compile(r"^[ \t]+trunk:[ \t]*`?([A-Za-z0-9_][A-Za-z0-9._/-]*?)`?\.?[ \t]*$", re.I | re.M)  # same in board.html (TRUNK_RE there)
 TASK_RE = re.compile(r"^[ \t]+task\.?[ \t]*$", re.I | re.M)  # same in board.html (TASK_RE there)
 # A tile says its story runs to done without a person with a line of its own, "Autopilot".
 AUTOPILOT_RE = re.compile(r"^[ \t]+autopilot\.?[ \t]*$", re.I | re.M)  # same in board.html (AUTOPILOT_RE there)
@@ -279,6 +281,13 @@ def model(md: str):
 def base(md: str):
     """The branch the first "Base: x" line in md names, or None if there is no such line."""
     found = BASE_RE.search(md or "")
+    return found.group(1) if found else None
+
+
+def trunk(md: str):
+    """The branch the first "Trunk: x" line in md names, or None: the branch an autopilot story is cut
+    from and lands on instead of the store's trunk. Given a family text, a master's line counts for its sub-story."""
+    found = TRUNK_RE.search(md or "")
     return found.group(1) if found else None
 
 
@@ -665,7 +674,7 @@ SUBTASK_RE = re.compile(r"^([ \t]+)[-*] \[[ xX]\] ")
 # Where a tile's description ends: its first sub-task, session, status, ready, options, decision,
 # handoff or archive-stamp line.
 DESCRIPTION_END_RE = re.compile(r"^[ \t]+(?:[-*] \[[ xX]\] |\*\*Status|\*\*Ready for review|Ready for review|\*\*Options|\*\*Decision|Handoff:|Archived )")
-_ATTRIBUTE_RES = (DOMAIN_RE, REPOS_RE, MODEL_RE, BASE_RE, TESTS_RE, SESSIONS_RE, AUTOPILOT_RE)
+_ATTRIBUTE_RES = (DOMAIN_RE, REPOS_RE, MODEL_RE, BASE_RE, TRUNK_RE, TESTS_RE, SESSIONS_RE, AUTOPILOT_RE)
 _NO_PICKUP_RE = re.compile(r"[ \t]*\bno pickup\b[.,;]?", re.I)
 
 

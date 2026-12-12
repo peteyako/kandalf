@@ -130,3 +130,12 @@ the remote with the same lease-guarded delete a story's branch gets. `"tidy": fa
 
 **Stories already in Done** when the setting is turned on are not swept up: autopilot looks only at
 In flight. Landing one of those stays the person's.
+
+**Trunk line (2026-12-11).** A story's "trunk" for all of the above is its `Trunk: X` line when it has one,
+else the store's (each repo's) trunk. With Autopilot ticked and a Base X that is neither the trunk nor
+`autopilot/<key>`, the dialog writes `Base: autopilot/<key>` and `Trunk: X` (the Base field typed after the
+box gives the same); unticking puts `Base: X` back. A sub-story inherits the Trunk line as it does Base. The
+board cuts `autopilot/<key>` from X, and the landing, one landing per branch, the Base deletion and the push
+all use X. A repo without X gets its Base cut from its own trunk, said once, and the story is not landed on
+any trunk: landing it on a branch nobody named (and perhaps pushing it) is harder to undo than leaving it to
+the person. With no Trunk line nothing changes.

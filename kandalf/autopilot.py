@@ -91,16 +91,12 @@ def lands_on_base(store, job) -> bool:
         return False
     for c in cuts:
         trunk = pickup.repo_trunk(store, c)
-        if trunk is None or c.get("trunk") != base or base == trunk:
+        if trunk is None or c.get("trunk") != base or base in (trunk, job.get("trunk")):
             return False
     return True
 
 
-def _read_at(store, cut):
-    """Where git reads a cut's repo: the repo itself when the store knows it, else the cut's worktree,
-    which shares its repo's branches (and may be gone once tidied)."""
-    repo = store.repo(cut["name"]) if store.repos else None
-    return repo.path if repo else cut["worktree"]
+_read_at = pickup.repo_path
 
 
 def _has(path, name: str) -> bool:
@@ -127,7 +123,7 @@ def on_trunk(store, job) -> bool:
         return False
     try:
         for c in cuts:
-            at, trunk = _read_at(store, c), pickup.repo_trunk(store, c)
+            at, trunk = _read_at(store, c), pickup.land_trunk(store, job, c)
             if not trunk or not _has(at, trunk):
                 return False
             what = f"refs/heads/{base}" if _has(at, base) else (job.get("base_gone") or {}).get(c["name"])
@@ -237,7 +233,7 @@ def _look(store, snap, sessions, state, memo, by_key, on) -> list:
     in_run = {k for r in runs.values() if r.get("state") == "merging" for k in [r.get("current"), *r.get("left", [])] if k}
 
     def trunks(j):
-        return {(c["name"], pickup.repo_trunk(store, c)) for c in pickup._cuts_of(store, j)}
+        return {(c["name"], pickup.land_trunk(store, j, c)) for c in pickup._cuts_of(store, j)}
 
     def at_work_closing(k):
         """Whether a story's session is at work, told to merge or land (closing)."""
@@ -269,6 +265,15 @@ def _look(store, snap, sessions, state, memo, by_key, on) -> list:
     def merging(key):
         """Whether a master's sub-stories are still merging onto its Base: a run going, or one at work told to merge."""
         return (runs.get(key) or {}).get("state") == "merging" or any(at_work_closing(c) for c in kids[key])
+
+    def missing_trunk(key, j) -> bool:
+        """Whether a story's own Base would land on the trunk but for a Trunk line naming a branch a repo
+        hasn't (pickup.trunk_missing): said once, and that landing is the person's."""
+        missing = store.autopilot_merge and pickup.board_made(key, j.get("base")) and pickup.trunk_missing(store, j)
+        if missing:
+            say(f"{key} is on autopilot, but its Trunk line names {j['trunk']}, which isn't a branch in {', '.join(missing)}: "
+                f"landing {j['base']} on it is yours", once=key)
+        return bool(missing)
 
     def may_land(key, j):
         """Whether a story may be sent (or sent again) the steps that land its Base on the trunk now. One
@@ -371,6 +376,8 @@ def _look(store, snap, sessions, state, memo, by_key, on) -> list:
                     continue
                 if not store.autopilot_merge or len(gone_in) < len(kids[key]):  # one not landed: the master waits
                     continue
+                if missing_trunk(key, j):
+                    continue
                 if not pickup.lands_on_trunk(store, j):
                     say(f"{key} is on autopilot and done, but {j.get('base') or 'its Base'} isn't a Base the board made for it: landing it on the trunk is yours", once=key)
                     continue
@@ -410,6 +417,7 @@ def _look(store, snap, sessions, state, memo, by_key, on) -> list:
             for key in keys:
                 if busy(latest[key]["base"]):
                     continue
+                missing_trunk(key, latest[key])
                 if pickup.lands_on_trunk(store, latest[key]):  # merged onto Base, then Base landed on the trunk, in one reply
                     if may_land(key, latest[key]):
                         land(key, latest[key], ["merge"], "Autopilot: the story is ready, so land it.")

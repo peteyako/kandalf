@@ -769,6 +769,90 @@ class TrunkLanding(unittest.TestCase):
         self.assertGreater(len(self.fake.started) + len(self.fake.resumed), started)
 
 
+class TrunkLine(unittest.TestCase):
+    """A "Trunk: X" line: an autopilot story cut from, and landed on, X instead of the store's trunk."""
+
+    setUp, about, told_to, job, stops, again = (TrunkLanding.setUp, TrunkLanding.about, TrunkLanding.told_to, TrunkLanding.job,
+                                                TrunkLanding.stops, TrunkLanding.again)
+    LINES = "  Autopilot\n  Base: autopilot/KEY\n  Trunk: release\n"
+
+    def alone(self, lines=LINES, keys=("PLN-80",)):
+        """Ready stories on their own, release ahead of main; lines: each tile's lines, or {key: lines}."""
+        self.git.move("release", "main")
+        self.git.work("release")
+        self.store.parallel = len(keys)
+        each = lines if isinstance(lines, dict) else {k: lines for k in keys}
+        for k in keys:
+            self.git.move(f"autopilot/{k.lower()}", "release" if "Trunk: release" in each[k] else "main")
+            self.git.work(k.lower(), on=f"autopilot/{k.lower()}")
+        board = "## In flight\n\n" + "".join(f"- [ ] {k} **On its own.**\n{each[k].replace('KEY', k.lower())}" for k in keys)
+        pickup.tick(self.store, in_flight(self.store, "## In flight\n"), sessions=self.fake)
+        pickup.tick(self.store, in_flight(self.store, board), sessions=self.fake)
+        for j in pickup.load(self.store)["jobs"]:
+            self.fake.idle.add(j["id"])
+        self.alone_board = board.replace("**On its own.**\n", "**On its own.**\n  **Ready for review:** green.\n")
+        return self.again()
+
+    def test_the_trunk_line_is_read_and_a_sub_story_takes_its_masters(self):
+        tiles = in_flight(self.store, "## In flight\n\n- [ ] PLN-70 **M.**\n  Autopilot\n  Base: autopilot/pln-70\n  Trunk: release\n"
+                                      "- [ ] PLN-71 **S.**\n  Part of PLN-70.\n- [ ] PLN-80 **Alone.**\n  Autopilot\n  Base: autopilot/pln-80\n")
+        jobs = {j["key"]: j for j in pickup.entered(set(), tiles)}
+        self.assertEqual(jobs["PLN-71"]["trunk"], "release")
+        self.assertNotIn("trunk", jobs["PLN-80"])
+
+    def test_the_base_is_cut_from_the_trunk_line_and_from_the_repos_trunk_when_it_has_no_such_branch(self):
+        self.git.work("release")
+        app = stores.Repo("app", self.git.path, "main", True)
+        job = {"key": "PLN-80", "autopilot": True, "base": "autopilot/pln-80", "trunk": "release"}
+        said = pickup.autopilot_base(self.store, job, [app])
+        self.assertEqual(self.git("rev-parse", "autopilot/pln-80").stdout, self.git("rev-parse", "release").stdout)
+        self.assertEqual(said, ["PLN-80 is on autopilot: cut autopilot/pln-80 from release in app"])
+        said = pickup.autopilot_base(self.store, {**job, "key": "PLN-81", "base": "autopilot/pln-81", "trunk": "nowhere"}, [app])
+        self.assertEqual(self.git("rev-parse", "autopilot/pln-81").stdout, self.git("rev-parse", "main").stdout)
+        self.assertIn("its Trunk line names nowhere, which isn't a branch in app", said[0])
+
+    def test_the_landing_names_the_trunk_line(self):
+        self.store.autopilot_push = True
+        self.alone()
+        told = self.fake.told[0]
+        self.assertIn("Land autopilot/pln-80 on release", told)
+        self.assertIn("Fast-forward release to autopilot/pln-80", told)
+        self.assertIn("Then push release.", told)
+        self.assertNotIn("main", told)
+
+    def test_the_prompt_names_the_trunk_line(self):
+        job = {"key": "PLN-80", "title": "T", "text": "", "autopilot": True, "base": "autopilot/pln-80", "trunk": "release"}
+        self.assertIn("the board tells you to land autopilot/pln-80 on release", pickup.prompt(self.store, job, "b", Path("/x/wt")))
+
+    def test_one_landing_per_branch_keyed_on_the_trunk_line(self):
+        self.alone(keys=("PLN-80", "PLN-81"))
+        self.assertEqual([self.about(t) for t in self.fake.told], ["PLN-80"])  # both land on release
+
+    def test_landings_on_different_branches_go_at_once(self):
+        self.alone(lines={"PLN-80": self.LINES, "PLN-81": "  Autopilot\n  Base: autopilot/KEY\n"}, keys=("PLN-80", "PLN-81"))
+        self.assertEqual(sorted(self.about(t) for t in self.fake.told), ["PLN-80", "PLN-81"])  # release and main
+        self.assertIn("Land autopilot/pln-81 on main", self.told_to("PLN-81")[0])
+
+    def test_on_base_and_in_main_but_not_in_the_trunk_line_is_a_landing_that_did_not_land(self):
+        self.alone()
+        self.git.move("autopilot/pln-80", "pln-80")
+        self.git.move("main", "pln-80")  # on main, which isn't where it lands
+        self.stops("PLN-80")
+        self.again()
+        self.assertIn("autopilot/pln-80 didn't land on the trunk", self.fake.told[-1])
+        self.git.move("release", "pln-80")
+        self.stops("PLN-80")
+        self.again()
+        self.assertIn("it landed autopilot/pln-80 on the trunk", self.fake.told[-1])
+
+    def test_a_trunk_line_no_repo_has_is_not_landed_on_and_is_said_once(self):
+        said = self.alone(lines="  Autopilot\n  Base: autopilot/KEY\n  Trunk: nowhere\n")
+        self.assertEqual(len(self.fake.told), 1)
+        self.assertIn("fast-forward autopilot/pln-80 to it", self.fake.told[0])  # merged onto its Base, as a person-written Base is
+        self.assertNotIn("Land ", self.fake.told[0])
+        self.assertEqual(len([s for s in said + self.again() if "Trunk line names nowhere" in s]), 1)
+
+
 class TidyBase(unittest.TestCase):
     """Once an autopilot story that landed is in Done, the tidy deletes its own Base (autopilot/<key>),
     here and on the remote, when git shows it in the trunk; never a Base a person wrote."""
@@ -890,6 +974,21 @@ class TidyBase(unittest.TestCase):
         self.assertNotIn("base_held", job)
         self.assertNotIn("land", job)  # a new landing sets it again, and that one holds its trunk
         self.assertTrue(self.has(self.base))
+
+    def test_a_base_with_a_trunk_line_is_deleted_only_once_it_is_in_that_branch(self):
+        git(self.app, "branch", "release", "dev")
+        with pickup.ledger.Ledger(self.store).change() as state:
+            state["jobs"][-1]["trunk"] = "release"
+        self.land()  # in dev, but it lands on release
+        said = self.run_it()
+        self.assertTrue(self.has(self.base))
+        self.assertIn(f"kept Base {self.base}: it isn't in release", said)
+        self.setUp()
+        git(self.app, "branch", "release", self.base)
+        with pickup.ledger.Ledger(self.store).change() as state:
+            state["jobs"][-1]["trunk"] = "release"
+        self.run_it()
+        self.assertFalse(self.has(self.base))
 
     def test_nothing_is_deleted_with_tidy_off(self):
         self.setUp(tidy=False)

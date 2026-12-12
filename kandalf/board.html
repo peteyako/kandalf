@@ -2288,6 +2288,9 @@ const REPOS_RE = /^[ \t]+repos?:[ \t]*(\S.*?)\.?[ \t]*$/i;
 // A "Base: feature-x" line names the branch a story is cut from and merged into; without one it
 // is the store's trunk (tiles.py: BASE_RE, base). The dialog's Base field writes and removes it.
 const BASE_RE = /^[ \t]+base:[ \t]*`?([A-Za-z0-9_][A-Za-z0-9._\/-]*?)`?\.?[ \t]*$/i;
+// A "Trunk: release" line names the branch an autopilot story is cut from and lands on, instead of the store's
+// trunk (tiles.py: TRUNK_RE, trunk). The Autopilot box and the Base field write and remove it.
+const TRUNK_RE = /^[ \t]+trunk:[ \t]*`?([A-Za-z0-9_][A-Za-z0-9._\/-]*?)`?\.?[ \t]*$/i;
 // A "Tests: full" (or "Tests: affected") line says whether merging the story from the board runs the
 // full suite on the trunk; without one the tile takes its master's, else the store's setting
 // (tiles.py: TESTS_RE, tests). The dialog's "Full suite on merge" box writes and removes it.
@@ -2367,14 +2370,38 @@ function withLine(md, re, line) {
 }
 const withModel = (md, model) => withLine(md, MODEL_RE, model ? "  Model: " + model : "");
 const withTask = (md, on) => withLine(md, TASK_RE, on ? "  Task" : "");
-// The tile with its Autopilot line put in or taken off. Put in on a tile with no Base line of its own and
-// none from a master (inheritedBase), it also gets "Base: autopilot/<key>": autopilot lands work on the
-// story's Base only, never on the trunk. Taking the line off leaves the Base line as it is.
+// The tile with its Autopilot line put in or taken off. Put in on a tile with no Base of its own and none
+// from a master (inheritedBase), it also gets "Base: autopilot/<key>": autopilot lands work on the story's
+// Base, never straight on a trunk. A Base of its own other than the store's trunk and that one becomes the
+// story's Trunk line, the branch autopilot/<key> is cut from and lands on (autopilotBase). Taking the line
+// off puts such a Trunk back as the Base, and otherwise leaves the Base line as it is.
 function withAutopilot(md, on, inheritedBase = "") {
   md = withLine(md, AUTOPILOT_RE, on ? "  Autopilot" : "");
   const key = splitCard(md.split("\n")[0]).key;
-  return on && key && !baseOf(md) && !inheritedBase ? withBase(md, "autopilot/" + key.toLowerCase()) : md;
+  if (!key || inheritedBase) return md;
+  if (on) return autopilotBase(md, key, trunkOf(md) || baseOf(md));
+  const own = "autopilot/" + key.toLowerCase(), trunk = trunkOf(md);
+  return trunk && baseOf(md) === own ? withLine(withBase(md, trunk), TRUNK_RE, "") : md;
 }
+const trunkOf = md => md.split("\n").slice(1).map(line => line.match(TRUNK_RE)).find(Boolean)?.[1] || "";
+// The tile of a story on autopilot (key) branching off branch: "Base: autopilot/<key>", and a Trunk line
+// right after it naming branch, unless branch is the store's trunk, that Base itself or none.
+function autopilotBase(md, key, branch) {
+  const own = "autopilot/" + key.toLowerCase();
+  md = withLine(withBase(md, own), TRUNK_RE, "");
+  if (!branch || branch === STORE_TRUNK || branch === own) return md;
+  const lines = md.split("\n"), at = lines.findIndex((line, i) => i > 0 && BASE_RE.test(line));
+  lines.splice(at + 1, 0, "  Trunk: " + branch);
+  return lines.join("\n");
+}
+// The tile with the Base field set to v: on autopilot by its own line, the branch the story branches off
+// (autopilotBase), so it reads the same whether the box or the field was set first; else its Base line (withBase).
+function withBaseField(md, v, inheritedBase = "") {
+  const key = splitCard(md.split("\n")[0]).key;
+  return autopilotOf(md) && key && !inheritedBase ? autopilotBase(md, key, v) : withBase(md, v);
+}
+// What the Base field shows: the Trunk line of a story on autopilot, the branch it branches off, else its Base.
+const baseFieldOf = md => (autopilotOf(md) && trunkOf(md)) || baseOf(md);
 const withDue = (md, date) => withLine(md, /^[ \t]+due:/i, date ? "  Due: " + date : "");  // any own-line Due:, a malformed one too
 // Whether the dialog's task box may be changed for the tile with this key, from the page's live data
 // (pickups.jobs, pickups.drafts, pickups.split, pickups.merges), and the sentence saying why not.
@@ -2600,7 +2627,7 @@ function storyParts(card, colName) {
     else if (REPOS_RE.test(line)) repos = reposIn(line);
     else if (BASE_RE.test(line)) base = line.match(BASE_RE)[1];
     else if (TESTS_RE.test(line)) tests = line.match(TESTS_RE)[1].toLowerCase();
-    else if (TASK_RE.test(line) || DUE_RE.test(line) || AUTOPILOT_RE.test(line)) { /* the task tag, the due chip and the Autopilot box show them */ }
+    else if (TASK_RE.test(line) || DUE_RE.test(line) || AUTOPILOT_RE.test(line) || TRUNK_RE.test(line)) { /* the task tag, the due chip, the Autopilot box and the Base field show them */ }
     else if (line.trim()) desc.push(line.trim());
   });
   return { subs, desc, session, model, repos, base, tests, status, ready };
@@ -3394,7 +3421,7 @@ function renderCard(c, sec) {
   const keyTag = (key ? `<span class="key" title="${fmtFiled(c)}">${key}</span>` : "") + masterTag(kids) + chip + taskTag(taskHere) + draftTagHTML(key, sec) + (plain ? "" : pickupTag(key, sec, session) + modelTag(model) + reposTag(repos) + baseTag(base) + testsTag(tests)) + linkTag(linkedTo(key, renderEdges)) + prioTag(prio) + estTag(est) + dueTag(dueOf(cardMarkdown(c)), localToday(), isDoneCol(sec.name));
   if (!isStory) {
     // A bare title line with the description on the next line reads as one description.
-    const body = faceBody(trimBlank(c.body), sec.name).filter(line => !sessionLine(line) && !MODEL_RE.test(line) && !REPOS_RE.test(line) && !BASE_RE.test(line) && !TESTS_RE.test(line) && !TASK_RE.test(line) && !DUE_RE.test(line) && !AUTOPILOT_RE.test(line) && !statusLine(line) && readyLine(line) === null);
+    const body = faceBody(trimBlank(c.body), sec.name).filter(line => !sessionLine(line) && !MODEL_RE.test(line) && !REPOS_RE.test(line) && !BASE_RE.test(line) && !TRUNK_RE.test(line) && !TESTS_RE.test(line) && !TASK_RE.test(line) && !DUE_RE.test(line) && !AUTOPILOT_RE.test(line) && !statusLine(line) && readyLine(line) === null);
     let about = desc;
     if (!about && body.length && /^ {2}\S/.test(body[0])) about = body.shift().trim();
     const blockRows = blockerRowsHTML(key, renderIndex);
@@ -5012,8 +5039,8 @@ function tileViewHTML(md) {
       // the Model dropdown, the task box, the Due field and the Autopilot box show them
     } else if (REPOS_RE.test(line)) {
       // the Repos boxes show it
-    } else if (BASE_RE.test(line)) {
-      // the Base field shows it
+    } else if (BASE_RE.test(line) || TRUNK_RE.test(line)) {
+      // the Base field shows them
     } else if (TESTS_RE.test(line)) {
       // the Full suite box shows it
     } else {
@@ -5319,7 +5346,7 @@ function syncRepos() {
 function syncBase() {
   $("#cardBase").placeholder = STORE_TRUNK + " (default)";
   $("#cardBaseList").innerHTML = STORE_BRANCHES.map(b => `<option value="${esc(b)}">`).join("");
-  if (document.activeElement !== $("#cardBase")) { $("#cardBase").value = baseOf($("#cardText").value); $("#cardBase").classList.remove("bad"); }
+  if (document.activeElement !== $("#cardBase")) { $("#cardBase").value = baseFieldOf($("#cardText").value); $("#cardBase").classList.remove("bad"); }
 }
 // The Full suite box: checked when the tile's own Tests line, else its master's, else the store's
 // setting, asks for the full suite on merge.
@@ -5385,7 +5412,8 @@ $("#cardBase").addEventListener("input", e => {
   const v = e.target.value.trim(), ok = !v || BRANCH_NAME_RE.test(v);
   e.target.classList.toggle("bad", !ok);
   if (!ok) return;
-  $("#cardText").value = withBase($("#cardText").value, v);
+  const md = $("#cardText").value;
+  $("#cardText").value = withBaseField(md, v, inheritedBase(md));
   if (dlg.dataset.mode === "view") setCardMode("view");
 });
 $("#cardTests").addEventListener("change", e => {

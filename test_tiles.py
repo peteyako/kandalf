@@ -622,7 +622,7 @@ class OldNames(unittest.TestCase):
 
 
 CASES = json.loads((HERE / "tile_cases.json").read_text(encoding="utf-8"))  # test_page.js runs the same file
-READERS = {"model": tiles.model, "base": tiles.base, "task": tiles.is_task, "autopilot": tiles.autopilot, "due": tiles.due, "tests": tiles.tests, "domain": tiles.domain, "repos": tiles.repos,
+READERS = {"model": tiles.model, "base": tiles.base, "trunk": tiles.trunk, "task": tiles.is_task, "autopilot": tiles.autopilot, "due": tiles.due, "tests": tiles.tests, "domain": tiles.domain, "repos": tiles.repos,
            "sessions": tiles.sessions, "ready": tiles.ready, "decision": tiles.decision}
 
 
