@@ -1988,20 +1988,48 @@ def _tidy_merged_one(store, job, tile, sessions, log, done=()) -> list:
         if kept:
             _said_once(store, job, "tidy_said", "; ".join(kept), log)
         return [l for l in lines if l not in kept]
-    based, base_remote, base_gone = _tidy_base(store, job, done)
+    based, base_remote, base_gone, held = _tidy_base(store, job, done)
     lines += based
     with ledger.Ledger(store).change() as state:
         now_job = _job_in(state, job)
         if now_job is not None:
-            for field in ("tidy", "land", "tidy_in_done", "tidy_said"):
+            for field in ("tidy", "tidy_in_done", "tidy_said") if held else ("tidy", "land", "tidy_in_done", "tidy_said"):
                 now_job.pop(field, None)
-            if base_remote:  # its Base on the remote goes as its branch does (_drop_remotes)
-                now_job["remote"] = {**now_job.get("remote", {}), **base_remote}
-            if base_gone:  # the board's own delete: a Base gone for this reason has landed (autopilot.on_trunk)
-                now_job["base_gone"] = {**now_job.get("base_gone", {}), **base_gone}
+            if held:  # its Base is kept for a live story: deleted once none is left (_tidy_held_base)
+                now_job["base_held"] = True
+            _note_base_gone(now_job, base_remote, base_gone)
     for line in lines:
         log(f"{key} merged: {line}")
     return lines
+
+
+def _note_base_gone(job, base_remote, base_gone):
+    """Note on a job what deleting its Base left to do and to know: its Base on the remote goes as its
+    branch does (_drop_remotes), and the commit the board's own delete took (a Base gone for this
+    reason has landed, autopilot.on_trunk)."""
+    if base_remote:
+        job["remote"] = {**job.get("remote", {}), **base_remote}
+    if base_gone:
+        job["base_gone"] = {**job.get("base_gone", {}), **base_gone}
+
+
+def _tidy_held_base(store, job, log, done=()) -> list:
+    """Try again to delete a tidied story's Base that was kept for a live story (its job's "base_held"):
+    once none works on it, it goes as _tidy_base says, and the job is done with its landing. While one
+    still does, nothing is said again (the tidy said it once)."""
+    based, base_remote, base_gone, held = _tidy_base(store, job, done)
+    if held:
+        return []
+    with ledger.Ledger(store).change() as state:
+        now_job = _job_in(state, job)
+        if now_job is None or not now_job.get("base_held"):
+            return []
+        for field in ("base_held", "land"):
+            now_job.pop(field, None)
+        _note_base_gone(now_job, base_remote, base_gone)
+    for line in based:
+        log(f"{job['key']} merged: {line}")
+    return based
 
 
 def _tidy_base(store, job, done=()) -> tuple:
@@ -2012,15 +2040,15 @@ def _tidy_base(store, job, done=()) -> tuple:
     or cut from it, still marked to be tidied, or not ended with its tile outside Done (done: the
     keys in Done). (lines for the console, {entry key: remote entry} for each deleted Base that has
     a remote-tracking ref, deleted there by _drop_remotes under the rules a story's branch is,
-    {repo name: the commit deleted}.)"""
+    {repo name: the commit deleted}, whether it was kept for a live story, to be tried again.)"""
     base, lines, remote, gone = job.get("base"), [], {}, {}
     if not job.get("land") or not board_made(job["key"], base):
-        return lines, remote, gone
+        return lines, remote, gone, False
     users = sorted({o["key"] for o in _latest_jobs(store) if o["key"] != job["key"]
                     and (o.get("base") == base or any(c.get("trunk") == base for c in _cuts_of(store, o)))
                     and (o.get("tidy") or (o["state"] != "ended" and o["key"] not in done))}, key=store.num)
     if users:
-        return [f"kept Base {base}: {joined(users)} still work{'s' if len(users) == 1 else ''} on it"], remote, gone
+        return [f"kept Base {base}: {joined(users)} still work{'s' if len(users) == 1 else ''} on it"], remote, gone, True
     cuts = _cuts_of(store, job)
     for cut in cuts:
         repo = store.repo(cut["name"])
@@ -2043,7 +2071,7 @@ def _tidy_base(store, job, done=()) -> tuple:
         if found:
             remote[f"{repo.name} {base}"] = {"repo": repo.name, "remote": found, "branch": base, "trunk": repo.trunk,
                                               "tip": tip, "trunk_at": trunk_at}
-    return lines, remote, gone
+    return lines, remote, gone, False
 
 
 def _drop_remotes(store, job, now: float, log) -> list:
@@ -2119,9 +2147,13 @@ def tidy_merged(store, snap, *, sessions: Sessions = SESSIONS, now=None, log=log
     done = {t.key: t for t in snap.tiles(store.build) if t.key and t.done}
     _left_done(store, set(done), {t.key for t in snap.tiles(store.build) if t.key}, log)
     said = []
+    on_board = {t.key for t in snap.tiles(store.build) if t.key}
     for job in _latest_jobs(store):
         if job.get("tidy") and job["key"] in done and job["state"] != "started" and job.get("branch"):
             said += _tidy_merged_one(store, job, done[job["key"]], sessions, log, set(done))
+    for job in _latest_jobs(store):  # a Base kept for a live story, in Done or archived since
+        if job.get("base_held") and not job.get("tidy") and job["state"] != "started" and (job["key"] in done or job["key"] not in on_board):
+            said += _tidy_held_base(store, job, log, set(done))
     for job in _latest_jobs(store):
         if job.get("remote") and not job.get("tidy"):
             said += _drop_remotes(store, job, now, log)

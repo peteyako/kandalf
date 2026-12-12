@@ -16,6 +16,8 @@ The state file:
            a new session for the job (begin) clears it, and so does its tile leaving Done after it was there ("tidy_in_done"),
            "land": autopilot told the session to land its Base on the trunk (pickup.reply's land); begin and the tidy clear it with "tidy",
            "base_gone": {repo name: commit}: its own autopilot Base, deleted by the tidy once it had landed (pickup._tidy_base),
+           "base_held": it landed, and its Base is kept for a live story that works on it: tidy_merged deletes it once none does
+           (pickup._tidy_held_base), and clears this and "land",
            "tidy_said": what was last said on the console about what tidy kept,
            "remote": {repo name: {"remote", "branch", "trunk", "tip", "trunk_at"}}: where the branch was pushed, to delete there (drop_remote);
            a landed autopilot Base's entry is keyed "<repo> <base>" and names its "repo" (pickup._tidy_base),

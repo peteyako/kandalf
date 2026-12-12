@@ -539,6 +539,22 @@ class TrunkLanding(unittest.TestCase):
                 self.assertEqual([self.about(t) for t in self.fake.told], ["PLN-80", "PLN-81"])
                 self.assertTrue(any("no longer holds main" in s for s in said))
 
+    def test_a_session_at_work_on_its_landing_holds_its_trunk_even_once_taken_off_autopilot(self):
+        self.alone("  Autopilot\n  Base: autopilot/KEY\n", keys=("PLN-80", "PLN-81"))
+        self.assertEqual([self.about(t) for t in self.fake.told], ["PLN-80"])
+        self.assertEqual(self.job("PLN-80")["state"], "started")  # at work on its landing, maybe mid fast-forward
+        self.alone_board = self.alone_board.replace("  Autopilot\n", "", 1)  # the person took PLN-80's Autopilot line off
+        self.again()
+        self.assertEqual([self.about(t) for t in self.fake.told], ["PLN-80"])  # PLN-81 waits for main
+
+    def test_a_story_given_up_before_its_landing_is_said_to_be_the_persons_once(self):
+        with pickup.ledger.Ledger(self.store).change() as state:
+            state.setdefault("autopilot", {}).setdefault("totals", {})["PLN-80"] = autopilot.TOTAL_LIMIT
+        said = self.alone("  Autopilot\n  Base: autopilot/KEY\n")
+        self.assertEqual(self.fake.told, [])
+        self.assertEqual(len([s for s in said if "PLN-80" in s and "landing it on the trunk is yours" in s]), 1)
+        self.assertEqual([s for s in self.again() if "landing it on the trunk is yours" in s], [])
+
     def test_a_story_on_its_own_on_base_but_not_the_trunk_is_sent_back_to_land_it_again(self):
         self.alone("  Autopilot\n  Base: autopilot/KEY\n")
         self.git.move("autopilot/pln-80", "pln-80")
@@ -843,6 +859,22 @@ class TidyBase(unittest.TestCase):
         self.assertTrue(self.has(self.base))
         self.assertIn(f"kept Base {self.base}: PLN-08 still works on it", said)
         self.assertFalse(self.has(self.branch))  # its own branch still goes
+
+    def test_a_base_kept_for_a_live_story_is_deleted_once_that_story_is_done(self):
+        self.land()
+        with pickup.ledger.Ledger(self.store).change() as state:
+            state["jobs"].append({"key": "PLN-08", "title": "Sub", "id": "s9", "state": "idle", "branch": "pln-08", "base": self.base,
+                                  "repos": [{"name": self.store.main_repo.name, "worktree": "/x/w", "trunk": self.base}]})
+        self.run_it()
+        self.assertTrue(self.has(self.base))
+        self.assertTrue(pickup.load(self.store)["jobs"][0].get("land"))  # still owed its Base's delete
+        with pickup.ledger.Ledger(self.store).change() as state:
+            state["jobs"][-1]["state"] = "ended"  # PLN-08 is done with it
+        said = self.run_it()
+        self.assertFalse(self.has(self.base))
+        self.assertTrue(any(l.startswith(f"deleted Base {self.base}") for l in said))
+        self.assertNotIn("land", pickup.load(self.store)["jobs"][0])
+        self.assertIn(self.store.main_repo.name, pickup.load(self.store)["jobs"][0]["base_gone"])
 
     def test_nothing_is_deleted_with_tidy_off(self):
         self.setUp(tidy=False)

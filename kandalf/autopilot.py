@@ -250,14 +250,16 @@ def _look(store, snap, sessions, state, memo, by_key, on) -> list:
 
     def mid_landing(o) -> bool:
         """Whether a story was told to land (its job's "land", which the ledger keeps whatever autopilot
-        remembers) and is at work or stopped partway (idle, asking, lost or failed)."""
-        return bool(o.get("land")) and o["state"] in ("started", *ledger.STOPPED)
+        remembers) and is at work or stopped partway (idle, asking, lost or failed). One that landed and whose
+        Base is only kept for a live story (its job's "base_held") is done with its landing."""
+        return bool(o.get("land")) and not o.get("base_held") and o["state"] in ("started", *ledger.STOPPED)
 
     def in_landing(o) -> bool:
-        """Whether a story mid-landing holds its trunk: it is on autopilot in flight, and at work, or stopped
-        partway but neither given up on (gave_up) nor without its Base (base_lost)."""
-        return mid_landing(o) and o["key"] in on and (
-            o["state"] == "started" or not (gave_up(o["key"]) or base_lost(store, o)))
+        """Whether a story mid-landing holds its trunk: its session is at work (it may be mid fast-forward,
+        so it holds whatever its tile now says), or it stopped partway while still on autopilot in flight,
+        neither given up on (gave_up) nor without its Base (base_lost)."""
+        return mid_landing(o) and (o["state"] == "started" or (
+            o["key"] in on and not (gave_up(o["key"]) or base_lost(store, o))))
 
     def landing(key, j):
         """Whether another story's landing on one of this job's trunks is under way: one per trunk at a time."""
@@ -269,8 +271,14 @@ def _look(store, snap, sessions, state, memo, by_key, on) -> list:
         return (runs.get(key) or {}).get("state") == "merging" or any(at_work_closing(c) for c in kids[key])
 
     def may_land(key, j):
-        """Whether a story may be sent (or sent again) the steps that land its Base on the trunk now."""
-        return store.autopilot_merge and not gave_up(key) and not landing(key, j) and not (kids[key] and merging(key))
+        """Whether a story may be sent (or sent again) the steps that land its Base on the trunk now. One
+        given up on is not, and that is said once: landing it is the person's."""
+        if not store.autopilot_merge:
+            return False
+        if gave_up(key):
+            say(f"{key} is on autopilot, but it was given up on: landing it on the trunk is yours", once=key)
+            return False
+        return not landing(key, j) and not (kids[key] and merging(key))
 
     def land(key, j, actions, text):
         """Send a story the steps that land its Base on the trunk (pickup.landing_steps), after actions."""
