@@ -627,10 +627,12 @@ def repo_trunk(store, cut):
 def story_trunk(store, repo, job=None, tile_text: str = "") -> str:
     """The branch a story is cut from and merged into in a repo: the one its worktree there was
     cut from (the job's record), else the branch its Base line names (tile_text's, else the
-    job's) when the repo has it, else the repo's trunk."""
+    job's) when the repo has it, else the repo's trunk. An autopilot Base that is gone (the board
+    deletes one once it has landed on the trunk, _tidy_base) gives way to the repo's trunk."""
     for cut in _cuts_of(store, job) if job else []:
         if cut["name"] == repo.name and cut.get("trunk"):
-            return cut["trunk"]
+            gone = cut["trunk"].startswith("autopilot/") and cut["trunk"] != repo.trunk and not stores.has_branch(repo.path, cut["trunk"])
+            return repo.trunk if gone else cut["trunk"]
     base = reader.base(tile_text) or (job or {}).get("base")
     return base if base and stores.has_branch(repo.path, base) else repo.trunk
 
@@ -1340,7 +1342,12 @@ def reply_text(store, job, text: str, actions=(), interrupted: bool = False, sna
         return (f"{said}\n\nAct on it.{back} Keep the tile's \"Handoff:\" line current. {RERUN} "
                 "Don't squash, merge or push: those stay with the reviewer, whatever an earlier reply allowed.")
     cuts = _cuts_of(store, job)
-    if len(cuts) > 1:
+    if len(cuts) > 1 and land:  # each repo's cut is from Base, and Base lands on that repo's own trunk
+        trunk = ref = job["base"]
+        where = ("Do each step in every repo this story works in: "
+                 + ", ".join(f"{c['name']} (Base {job['base']}, trunk {repo_trunk(store, c) or store.trunk}, worktree {c['worktree']})"
+                             for c in cuts) + ".\n\n")
+    elif len(cuts) > 1:
         trunk, ref = "the trunk", "<trunk>"
         where = ("Do each step in every repo this story works in, each against its own trunk: "
                  + ", ".join(f"{c['name']} (trunk {c.get('trunk') or store.trunk}, worktree {c['worktree']})" for c in cuts) + ".\n\n")
@@ -1469,6 +1476,8 @@ def reply(store, key: str, text: str, actions=(), *, sessions: Sessions = SESSIO
         job.pop("waiting", None)
         if "merge" in actions or land:
             job["tidy"] = True  # tidy_merged tidies the story once its tile is in Done
+        if land:
+            job["land"] = True  # told to land its Base on the trunk: autopilot goes by this, not by what it remembers
         ledger.close(job, ("merge" in actions or land or CLOSE in actions) and not interrupted)  # it may move its own tile to Done: tick leaves it to finish
         _report(store, job, line, sessions)
         return None
@@ -1979,14 +1988,51 @@ def _tidy_merged_one(store, job, tile, sessions, log) -> list:
         if kept:
             _said_once(store, job, "tidy_said", "; ".join(kept), log)
         return [l for l in lines if l not in kept]
+    based, base_remote = _tidy_base(store, job)
+    lines += based
     with ledger.Ledger(store).change() as state:
         now_job = _job_in(state, job)
         if now_job is not None:
-            for field in ("tidy", "tidy_in_done", "tidy_said"):
+            for field in ("tidy", "land", "tidy_in_done", "tidy_said"):
                 now_job.pop(field, None)
+            if base_remote:  # its Base on the remote goes as its branch does (_drop_remotes)
+                now_job["remote"] = {**now_job.get("remote", {}), **base_remote}
     for line in lines:
         log(f"{key} merged: {line}")
     return lines
+
+
+def _tidy_base(store, job) -> tuple:
+    """Delete a tidied autopilot story's own Base (autopilot/<its key>, board_made; never a Base a
+    person wrote, nor a master's) in each repo it works in where git shows that Base in the repo's
+    trunk (_contained), after its landing. A Base not in the trunk yet is kept. (lines for the
+    console, {entry key: remote entry}) for each deleted Base that has a remote-tracking ref,
+    deleted there by _drop_remotes under the rules a story's branch is."""
+    base, lines, remote = job.get("base"), [], {}
+    if not board_made(job["key"], base):
+        return lines, remote
+    cuts = _cuts_of(store, job)
+    for cut in cuts:
+        repo = store.repo(cut["name"])
+        if repo is None or base == repo.trunk:
+            continue
+        at = f" in {repo.name}" if len(cuts) > 1 else ""
+        tip, trunk_at = _rev(repo.path, f"refs/heads/{base}"), _rev(repo.path, f"refs/heads/{repo.trunk}")
+        if not tip:
+            continue
+        if not trunk_at or not _contained(repo.path, tip, trunk_at):
+            lines.append(f"kept Base {base}{at}: it isn't in {repo.trunk}")
+            continue
+        found = _remote_of(repo.path, base)  # before the delete takes its config
+        cut_base = _git(repo.path, "branch", "-D", base)
+        if cut_base.returncode != 0:
+            lines.append(f"kept Base {base}{at}: {cut_base.stderr.strip() or 'git branch -D failed'}")
+            continue
+        lines.append(f"deleted Base {base}{at} (was {tip[:7]}), landed on {repo.trunk}")
+        if found:
+            remote[f"{repo.name} {base}"] = {"repo": repo.name, "remote": found, "branch": base, "trunk": repo.trunk,
+                                              "tip": tip, "trunk_at": trunk_at}
+    return lines, remote
 
 
 def _drop_remotes(store, job, now: float, log) -> list:
@@ -2001,10 +2047,10 @@ def _drop_remotes(store, job, now: float, log) -> list:
         now_job["remote_tried"] = now
     results = {}
     for name, entry in job["remote"].items():
-        repo = store.repo(name)
+        repo = store.repo(entry.get("repo", name))  # a Base's entry names its repo (_tidy_base)
         results[name] = (drop_remote(repo.path, entry["remote"], entry["branch"], entry["trunk"], tip=entry.get("tip", ""),
                                      trunk_at=entry.get("trunk_at", ""), keep=(repo.trunk, store.trunk)) if repo
-                         else (False, f"its branch stays on {entry['remote']}: repo `{name}` isn't in board.json any more"))
+                         else (False, f"its branch stays on {entry['remote']}: repo `{entry.get('repo', name)}` isn't in board.json any more"))
     said, stays = [], []
     with ledger.Ledger(store).change() as state:
         now_job = _job_in(state, job)
@@ -2038,7 +2084,7 @@ def _left_done(store, in_done: set, on_board: set, log):
             if job["key"] in in_done:
                 job["tidy_in_done"] = True
             elif job.get("tidy_in_done") and job["key"] in on_board:
-                for field in ("tidy", "tidy_in_done", "tidy_said", "remote", "remote_tried", "remote_said"):
+                for field in ("tidy", "land", "tidy_in_done", "tidy_said", "remote", "remote_tried", "remote_said"):
                     job.pop(field, None)
                 log(f"{job['key']} left Done: it is no longer tidied as merged")
 

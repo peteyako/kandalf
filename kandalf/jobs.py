@@ -14,8 +14,10 @@ The state file:
            "closing": told to merge, so it may move its own tile to Done,
            "tidy": a merge was asked of the session: tidy_merged tidies the story once its tile is in Done (and clears it);
            a new session for the job (begin) clears it, and so does its tile leaving Done after it was there ("tidy_in_done"),
+           "land": autopilot told the session to land its Base on the trunk (pickup.reply's land); begin and the tidy clear it with "tidy",
            "tidy_said": what was last said on the console about what tidy kept,
-           "remote": {repo name: {"remote", "branch", "trunk", "tip", "trunk_at"}}: where the branch was pushed, to delete there (drop_remote),
+           "remote": {repo name: {"remote", "branch", "trunk", "tip", "trunk_at"}}: where the branch was pushed, to delete there (drop_remote);
+           a landed autopilot Base's entry is keyed "<repo> <base>" and names its "repo" (pickup._tidy_base),
            "remote_tried": when that was last tried, "remote_said": what was last said about what stays,
            "parked": the story sits in the Parked column, paused with its session removed ("retired": it has been),
            "adopted": its session is one the board didn't start (built from its tile's session line): parking never
@@ -272,7 +274,7 @@ def begin(job: dict, launched: dict, now: float, how: str = "picked up") -> str:
     job.pop("behind", None)
     # Of the session before: this one is not told to merge (reply marks it again when it is), and one
     # with a new id is the board's own; a resume of an adopted session leaves it the person's.
-    for gone in ("retired", "unremoved", "tidy", "tidy_in_done", "tidy_said"):
+    for gone in ("retired", "unremoved", "tidy", "land", "tidy_in_done", "tidy_said"):
         job.pop(gone, None)
     if job.get("id") != before:
         job.pop("adopted", None)

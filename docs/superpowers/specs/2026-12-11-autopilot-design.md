@@ -110,8 +110,11 @@ With `autopilotMerge` off, everything behaves as the first cut did.
    `git merge --ff-only <base>` there; if that checkout has uncommitted changes, stop and say so.
 5. Push the trunk (if `autopilotPush`).
 
-Because Base itself is rebased and squashed, afterwards it is contained in the trunk, so tidying deletes
-it as it does any merged branch.
+Because Base itself is rebased and squashed, afterwards it is contained in the trunk. Once the story's
+tile is in Done, the board's tidying after a merge (`tidy_merged`) deletes it: only a Base that is
+exactly `autopilot/<own key>`, in each repo it works in where git shows it in that repo's trunk, and on
+the remote with the same lease-guarded delete a story's branch gets. `"tidy": false` keeps it. Every
+"did it land?" check takes a Base that is gone, with the story's branch in the trunk, as landed.
 
 **Guards.**
 

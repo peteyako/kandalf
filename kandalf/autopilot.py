@@ -22,9 +22,11 @@ pickup.lands_on_trunk) is landed there once it is wholly done, by its own sessio
 (pickup.landing_steps: rebased onto the trunk, squashed and pushed as "autopilotSquash" and
 "autopilotPush" say): a story on its own in the same reply as its merge onto Base, a master once every
 sub-story has landed, none is merging onto Base, and its report is written. One landing per trunk is
-under way at a time, and one that didn't land (the session stopped with its tile in flight and Base
-not in the trunk) is sent back and counts against MERGE_LIMIT. A Base a person wrote is never landed
-on the trunk. A story the person paused, parked, or that is being merged or rebased, is left alone.
+under way at a time (a story told to land, its job's "land", counts until it lands or is given up
+on, stopped partway or not), and a landing is sent, or sent again, only while none other is and none
+of a master's sub-stories is merging. One that didn't land (the session stopped with its tile in
+flight and Base not in the trunk) is sent back and counts against MERGE_LIMIT. Turning the setting
+off mid-landing leaves the rest to the person. A Base a person wrote is never landed on the trunk. A story the person paused, parked, or that is being merged or rebased, is left alone.
 
 Everything goes through pickup's own reply, restart and merge_finished, each taking the ledger's
 lock in turn, so look runs outside pickup.tick's, and checks each job is as it read it just before
@@ -91,27 +93,53 @@ def lands_on_base(store, job) -> bool:
     return True
 
 
+def _read_at(store, cut):
+    """Where git reads a cut's repo: the repo itself when the store knows it, else the cut's worktree,
+    which shares its repo's branches (and may be gone once tidied)."""
+    repo = store.repo(cut["name"]) if store.repos else None
+    return repo.path if repo else cut["worktree"]
+
+
+def _has(path, name: str) -> bool:
+    return pickup._git(path, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}").returncode == 0
+
+
+def _in(path, name: str, into: str) -> bool:
+    """Whether branch name is in branch into (pickup._contained), or name is gone: deleted by the tidy once it was."""
+    return not _has(path, name) or pickup._contained(path, f"refs/heads/{name}", f"refs/heads/{into}")
+
+
 def on_trunk(store, job) -> bool:
-    """Whether a job's Base is already in its repo's trunk in every repo it works in, by git alone
-    (pickup._contained, read in each cut's worktree): its landing on the trunk went through."""
+    """Whether a job's Base has landed on its repo's trunk in every repo it works in, by git alone:
+    Base is in the trunk, or Base is gone (the tidy deletes it once it has landed, pickup._tidy_base)
+    and the story's own branch is in the trunk or gone too."""
     base, cuts = job.get("base"), pickup._cuts_of(store, job)
     if not base or not cuts:
         return False
     try:
-        return all((t := pickup.repo_trunk(store, c)) and pickup._contained(c["worktree"], f"refs/heads/{base}", f"refs/heads/{t}")
-                   for c in cuts)
+        for c in cuts:
+            at, trunk = _read_at(store, c), pickup.repo_trunk(store, c)
+            if not trunk or not _has(at, trunk):
+                return False
+            what = base if _has(at, base) else job.get("branch") or base  # Base, or with it gone the story's branch
+            if not _in(at, what, trunk):
+                return False
+        return True
     except (OSError, ValueError, subprocess.SubprocessError):
         return False
 
 
 def landed(store, job) -> bool:
     """Whether a job's branch is already in its Base in every repo it works in, by git alone
-    (pickup._contained, read in each cut's worktree, which shares its repo's branches)."""
+    (pickup._contained). With Base gone (deleted once it landed on the trunk), whether the
+    branch is on the trunk instead (on_trunk)."""
     base, cuts = job.get("base"), pickup._cuts_of(store, job)
     if not base or not job.get("branch") or not cuts:
         return False
     try:
-        return all(pickup._contained(c["worktree"], f"refs/heads/{job['branch']}", f"refs/heads/{base}") for c in cuts)
+        if not all(_has(_read_at(store, c), base) for c in cuts):
+            return on_trunk(store, job)
+        return all(pickup._contained(_read_at(store, c), f"refs/heads/{job['branch']}", f"refs/heads/{base}") for c in cuts)
     except (OSError, ValueError, subprocess.SubprocessError):
         return False
 
@@ -139,7 +167,7 @@ def look(store, snap, *, sessions=pickup.SESSIONS) -> list:
         return []
     state = ledger.Ledger(store).read()
     memo = state.get("autopilot") or {}
-    for k in ("acted", "counts", "totals", "merges", "seen", "reports", "said", "texts", "lands"):
+    for k in ("acted", "counts", "totals", "merges", "seen", "reports", "said", "texts"):
         memo.setdefault(k, {})
     before = repr(memo)
     for part in memo.values():  # a story no longer in flight is done with: what was kept for it goes
@@ -154,8 +182,8 @@ def look(store, snap, *, sessions=pickup.SESSIONS) -> list:
 
 
 def _look(store, snap, sessions, state, memo, by_key, on) -> list:
-    acted, counts, totals, merges, seen, reports, said_once, texts, lands = (
-        memo[k] for k in ("acted", "counts", "totals", "merges", "seen", "reports", "said", "texts", "lands"))
+    acted, counts, totals, merges, seen, reports, said_once, texts = (
+        memo[k] for k in ("acted", "counts", "totals", "merges", "seen", "reports", "said", "texts"))
     said = []
     now = sessions.now()
 
@@ -206,18 +234,32 @@ def _look(store, snap, sessions, state, memo, by_key, on) -> list:
         o = latest.get(k) or {}
         return bool(o.get("closing")) and o.get("state") == "started"
 
+    def in_landing(o) -> bool:
+        """Whether a story is in a landing on the trunk: told to land (its job's "land", which the ledger keeps
+        whatever autopilot remembers), at work or stopped partway (idle, asking, lost or failed), and not
+        given up on (MERGE_LIMIT) unless it is still at work."""
+        return bool(o.get("land")) and o["state"] in ("started", *ledger.STOPPED) and (
+            o["state"] == "started" or merges.get(o["key"], 0) < MERGE_LIMIT)
+
     def landing(key, j):
         """Whether another story's landing on one of this job's trunks is under way: one per trunk at a time."""
         mine = trunks(j)
-        return any(o != key and at_work_closing(o) and trunks(latest[o]) & mine for o in lands)
+        return any(o != key and in_landing(oj) and trunks(oj) & mine for o, oj in latest.items())
+
+    def merging(key):
+        """Whether a master's sub-stories are still merging onto its Base: a run going, or one at work told to merge."""
+        return (runs.get(key) or {}).get("state") == "merging" or any(at_work_closing(c) for c in kids[key])
+
+    def may_land(key, j):
+        """Whether a story may be sent (or sent again) the steps that land its Base on the trunk now."""
+        return store.autopilot_merge and not landing(key, j) and not (kids[key] and merging(key))
 
     def land(key, j, actions, text):
         """Send a story the steps that land its Base on the trunk (pickup.landing_steps), after actions."""
         if act(key, j, lambda: pickup.reply(store, key, text, actions, sessions=sessions, snap=snap, land=True),
                "sent its landing on the trunk" if not actions else "sent its merge and landing on the trunk",
                counted=merges, limit=MERGE_LIMIT):
-            latest[key] = {**latest[key], "closing": True, "state": "started"}  # under way, as far as the rest of this look goes
-            lands[key] = j["base"]
+            latest[key] = {**latest[key], "closing": True, "state": "started", "land": True}  # under way, as far as the rest of this look goes
 
     for key in on:  # progress on the tile (a tick, a decision, a ready line) starts its count again
         f = _progress(by_key[key]["text"])
@@ -231,10 +273,14 @@ def _look(store, snap, sessions, state, memo, by_key, on) -> list:
                 or ledger.rebasing(state, key)):
             seen.pop(key, None)
             continue
-        if j.get("tidy") and j.get("waiting") and j["state"] == "idle" and lands_on_base(store, j) and key in lands:  # it asked mid-landing
-            act(key, j, lambda k=key: pickup.reply(store, k, FINISH_LAND.format(key=k), [] if kids[k] or landed(store, j) else ["merge"],
-                                                   sessions=sessions, snap=snap, land=True),
-                "asked mid-landing: told to decide and finish it")
+        if j.get("land") and not store.autopilot_merge:  # turned off mid-landing: what is left of it is the person's
+            say(f"{key} on autopilot stopped partway through landing {j.get('base')} on the trunk, and autopilotMerge is off: finishing it is yours", once=key)
+            continue
+        if j.get("tidy") and j.get("waiting") and j["state"] == "idle" and lands_on_base(store, j) and j.get("land"):  # it asked mid-landing
+            if may_land(key, j):
+                act(key, j, lambda k=key: pickup.reply(store, k, FINISH_LAND.format(key=k), [] if kids[k] or landed(store, j) else ["merge"],
+                                                       sessions=sessions, snap=snap, land=True),
+                    "asked mid-landing: told to decide and finish it")
             continue
         if j.get("tidy") and j.get("waiting") and j["state"] == "idle" and lands_on_base(store, j):  # it asked mid-merge
             act(key, j, lambda k=key, b=j["base"]: pickup.reply(store, k, FINISH_MERGE.format(key=k, base=b), ["merge"], sessions=sessions, snap=snap),
@@ -246,12 +292,13 @@ def _look(store, snap, sessions, state, memo, by_key, on) -> list:
         if j.get("tidy"):  # told to merge, and stopped with its tile still in flight, ready or not
             if not lands_on_base(store, j):  # a merge the person sent: theirs to follow, not autopilot's
                 continue
-            on_base = bool(kids[key]) or landed(store, j)  # a master has no merge onto Base of its own
-            if key in lands and on_base and on_trunk(store, j):
+            on_base = bool(kids[key] and j.get("land")) or landed(store, j)  # a master landing has no merge onto Base of its own
+            if j.get("land") and on_base and on_trunk(store, j):
                 act(key, j, lambda k=key, b=j["base"]: pickup.reply(store, k, TRUNK_LANDED.format(key=k, base=b), [], sessions=sessions, snap=snap),
                     "its landing on the trunk went through with work outstanding: told to finish it")
-            elif key in lands and on_base:  # on Base, but not on the trunk
-                land(key, j, [], LAND_FAILED.format(key=key, base=j["base"]))
+            elif j.get("land") and on_base:  # on Base, but not on the trunk
+                if may_land(key, j):
+                    land(key, j, [], LAND_FAILED.format(key=key, base=j["base"]))
             elif on_base:
                 act(key, j, lambda k=key, b=j["base"]: pickup.reply(store, k, MERGE_LANDED.format(key=k, base=b), [], sessions=sessions, snap=snap),
                     "its merge landed with work outstanding: told to finish it")
@@ -260,7 +307,8 @@ def _look(store, snap, sessions, state, memo, by_key, on) -> list:
                     "its merge didn't land: sent back to fix it")
             continue
         if j["state"] in ("lost", "failed"):
-            if not j.get("ready"):  # a ready one is resumed by its merge
+            failed_master = store.autopilot_merge and kids[key] and j["state"] == "failed"  # a reply can't resume it: restarted, ready or not
+            if not j.get("ready") or failed_master:  # a ready one is resumed by its merge
                 act(key, j, lambda k=key: None if pickup.restart(store, k, sessions=sessions) else "it couldn't be restarted",
                     "restarted its session")
             if not (store.autopilot_merge and kids[key] and j.get("ready") and j["state"] == "lost"):  # a ready master gone is resumed by its landing
@@ -285,8 +333,7 @@ def _look(store, snap, sessions, state, memo, by_key, on) -> list:
                 if not lands_on_base(store, j):
                     say(f"{key} is on autopilot and done, but it wasn't cut from its Base {j['base']}: landing it on the trunk is yours", once=key)
                     continue
-                merging = (runs.get(key) or {}).get("state") == "merging" or any(at_work_closing(c) for c in kids[key])
-                if not merging and not landing(key, j):
+                if may_land(key, j):
                     land(key, j, [], "Autopilot: every sub-story has landed and the report is written, so land the story on the trunk.")
                 continue
         if not j.get("ready"):
@@ -320,7 +367,7 @@ def _look(store, snap, sessions, state, memo, by_key, on) -> list:
                 if busy(latest[key]["base"]):
                     continue
                 if pickup.lands_on_trunk(store, latest[key]):  # merged onto Base, then Base landed on the trunk, in one reply
-                    if not landing(key, latest[key]):
+                    if may_land(key, latest[key]):
                         land(key, latest[key], ["merge"], "Autopilot: the story is ready, so land it.")
                     continue
                 if act(key, latest[key], lambda k=key: pickup.reply(store, k, "Autopilot: the story is ready, so land it.", ["merge"],
