@@ -927,6 +927,31 @@ class TrunkLine(unittest.TestCase):
         self.assertIn("PLN-80 is on autopilot now", said)
         self.assertIsNone(pickup.onto_autopilot(self.store, job, {t["key"]: t for t in tiles}))  # nothing more to bring
 
+    def test_a_paused_story_ticked_onto_autopilot_out_of_flight_is_brought_onto_its_base_when_it_comes_back(self):
+        # requeue takes the tile's Base, Trunk and Autopilot lines but keeps the cuts it had (on release)
+        self.git.work("release")
+        tiles = in_flight(self.store, "## In flight\n\n- [ ] PLN-80 **On its own.**\n" + self.LINES.replace("KEY", "pln-80"))
+        job = {"key": "PLN-80", "state": "waiting", "again": "paused", "base": "autopilot/pln-80", "trunk": "release", "autopilot": True,
+               "repos": [{"name": "app", "worktree": str(self.git.path), "trunk": "release"}]}
+        said = pickup.onto_autopilot(self.store, job, {t["key"]: t for t in tiles})
+        self.assertEqual([c["trunk"] for c in job["repos"]], ["autopilot/pln-80"])
+        self.assertEqual(self.git("rev-parse", "autopilot/pln-80").stdout, self.git("rev-parse", "release").stdout)
+        self.assertIn("cut autopilot/pln-80 from release in app", said)
+
+    def test_a_base_cut_in_one_repo_is_taken_back_when_another_repo_can_not_cut_it(self):
+        self.git.work("release")
+        other = Git()
+        other("branch", "release")
+        other("branch", "autopilot/pln-80/x")  # a branch under the Base's name: git can't make autopilot/pln-80 there
+        tiles = in_flight(self.store, "## In flight\n\n- [ ] PLN-80 **On its own.**\n" + self.LINES.replace("KEY", "pln-80"))
+        job = {"key": "PLN-80", "state": "started", "base": "release",
+               "repos": [{"name": "app", "worktree": str(self.git.path), "trunk": "release"},
+                         {"name": "api", "worktree": str(other.path), "trunk": "release"}]}
+        said = pickup.onto_autopilot(self.store, job, {t["key"]: t for t in tiles})
+        self.assertIn("could not be cut from release in api", said)
+        self.assertFalse(self.git.has("autopilot/pln-80"))
+        self.assertEqual(job["base"], "release")
+
     def test_a_trunk_line_no_repo_has_is_not_landed_on_and_is_said_once(self):
         said = self.alone(lines="  Autopilot\n  Base: autopilot/KEY\n  Trunk: nowhere\n")
         self.assertEqual(len(self.fake.told), 1)

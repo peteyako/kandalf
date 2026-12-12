@@ -488,8 +488,8 @@ def onto_autopilot(store, job, by_key: dict):
                 job.pop(field, None)
         job["autopilot"] = True
         return f"{key} is on autopilot now: its session starts on {base or 'the trunk'}"
-    if not base or not base.startswith("autopilot/") or base == job.get("base"):
-        return None
+    if not base or not base.startswith("autopilot/") or all(cut.get("trunk") == base for cut in cuts):
+        return None  # a job requeued from paused has the tile's Base already (jobs.requeue), but not its cuts
     sources = []
     for cut in cuts:
         path = repo_path(store, cut)
@@ -502,17 +502,20 @@ def onto_autopilot(store, job, by_key: dict):
             job["autopilot_held"] = held
             return held
         sources.append((cut, path, source))
-    made = []
+    made, cut_here = [], []
     for cut, path, source in sources:
         if not stores.has_branch(path, base):
             run = subprocess.run(["git", "-C", str(path), "branch", base, source], capture_output=True, text=True, timeout=30)
-            if run.returncode != 0:
+            if run.returncode != 0:  # the Base cut in the other repos just now is taken back, so none is left behind
+                for there in cut_here:
+                    subprocess.run(["git", "-C", str(there), "branch", "-D", base], capture_output=True, text=True, timeout=30)
                 held = f"{key} is on autopilot now, but {base} could not be cut from {source} in {cut['name']}: {run.stderr.strip()}"
                 if job.get("autopilot_held") == held:
                     return None
                 job["autopilot_held"] = held
                 return held
             made.append(f"cut {base} from {source} in {cut['name']}")
+            cut_here.append(path)
     job["repos"] = [{**cut, "trunk": base} for cut in cuts]
     job["base"] = base
     if trunk:
