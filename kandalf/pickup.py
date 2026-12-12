@@ -1478,6 +1478,7 @@ def reply(store, key: str, text: str, actions=(), *, sessions: Sessions = SESSIO
             job["tidy"] = True  # tidy_merged tidies the story once its tile is in Done
         if land:
             job["land"] = True  # told to land its Base on the trunk: autopilot goes by this, not by what it remembers
+            job.pop("base_held", None)  # a new landing: an old one's Base kept for a live story is not this one
         ledger.close(job, ("merge" in actions or land or CLOSE in actions) and not interrupted)  # it may move its own tile to Done: tick leaves it to finish
         _report(store, job, line, sessions)
         return None
@@ -2118,6 +2119,9 @@ def _left_done(store, in_done: set, on_board: set, log):
     in_done and on_board: the keys in the Build board's Done columns, and anywhere on it."""
     with ledger.Ledger(store).change() as state:
         for job in {j["key"]: j for j in state["jobs"]}.values():
+            if job.get("base_held") and not job.get("tidy") and job["key"] in on_board and job["key"] not in in_done:
+                for field in ("base_held", "land"):  # back at work: its old landing's Base is no longer owed a delete
+                    job.pop(field, None)
             if not job.get("tidy"):
                 continue
             if job["key"] in in_done:

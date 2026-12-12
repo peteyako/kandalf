@@ -876,6 +876,21 @@ class TidyBase(unittest.TestCase):
         self.assertNotIn("land", pickup.load(self.store)["jobs"][0])
         self.assertIn(self.store.main_repo.name, pickup.load(self.store)["jobs"][0]["base_gone"])
 
+    def test_a_story_back_at_work_is_no_longer_owed_its_held_bases_delete(self):
+        self.land()
+        with pickup.ledger.Ledger(self.store).change() as state:
+            state["jobs"].append({"key": "PLN-08", "title": "Sub", "id": "s9", "state": "idle", "branch": "pln-08", "base": self.base,
+                                  "repos": [{"name": self.store.main_repo.name, "worktree": "/x/w", "trunk": self.base}]})
+        self.run_it()
+        self.assertTrue(pickup.load(self.store)["jobs"][0].get("base_held"))
+        snap = reader.Snapshot(self.store, {self.store.build: f"## In flight\n\n{self.tile.replace('- [x]', '- [ ]')}\n\n## Done\n"})
+        pickup.tidy_merged(self.store, snap, sessions=pickup.Sessions(sessions=lambda: {}, retire=lambda sid: True),
+                           now=5000, log=self.said.append)  # the person moved PLN-07 back to In flight
+        job = pickup.load(self.store)["jobs"][0]
+        self.assertNotIn("base_held", job)
+        self.assertNotIn("land", job)  # a new landing sets it again, and that one holds its trunk
+        self.assertTrue(self.has(self.base))
+
     def test_nothing_is_deleted_with_tidy_off(self):
         self.setUp(tidy=False)
         self.land()

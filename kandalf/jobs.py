@@ -277,7 +277,7 @@ def begin(job: dict, launched: dict, now: float, how: str = "picked up") -> str:
     job.pop("behind", None)
     # Of the session before: this one is not told to merge (reply marks it again when it is), and one
     # with a new id is the board's own; a resume of an adopted session leaves it the person's.
-    for gone in ("retired", "unremoved", "tidy", "land", "tidy_in_done", "tidy_said"):
+    for gone in ("retired", "unremoved", "tidy", "land", "base_held", "tidy_in_done", "tidy_said"):
         job.pop(gone, None)
     if job.get("id") != before:
         job.pop("adopted", None)

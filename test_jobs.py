@@ -263,9 +263,9 @@ class Transitions(unittest.TestCase):
 
     def test_a_new_session_clears_the_marks_of_the_one_before(self):
         j = job("PLN-01", "paused", id="s1", parked=True, retired=True, adopted=True, unremoved="still listed",
-                tidy=True, tidy_in_done=True, tidy_said="kept")
+                tidy=True, tidy_in_done=True, tidy_said="kept", land=True, base_held=True)
         jobs.begin(j, {"state": "started", "id": "s2"}, 3000)
-        self.assertEqual([k for k in ("retired", "adopted", "unremoved", "tidy", "tidy_in_done", "tidy_said") if k in j], [])
+        self.assertEqual([k for k in ("retired", "adopted", "unremoved", "tidy", "tidy_in_done", "tidy_said", "land", "base_held") if k in j], [])
         self.assertTrue(j["parked"])
 
     def test_a_resume_under_a_new_id_remembers_the_boards_own_session_it_replaced(self):
