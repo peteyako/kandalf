@@ -2299,7 +2299,7 @@ const DUE_RE = /^[ \t]+due:[ \t]*`?(\d{4}-\d\d-\d\d)`?\.?[ \t]*$/im;
 const taskOf = md => TASK_RE.test(md || "");
 // An "Autopilot" line says the story, and every sub-story under it, runs to done without a person
 // (tiles.py: AUTOPILOT_RE, autopilot). The dialog's Autopilot box writes and removes it.
-const AUTOPILOT_HELP = "Runs the story and its sub-stories to done without asking you: sessions decide their own questions and write them on their tiles, the board lands each finished sub-story on the story's Base (one at a time, never pushed), and the master's session writes a report of what landed and every answer it gave, for you to change any of them. The Autopilot line on the tile.";
+const AUTOPILOT_HELP = "Runs the story and its sub-stories to done without asking you: sessions decide their own questions and write them on their tiles, the board lands each finished sub-story on the story's Base (one at a time), the master's session writes a report of what landed and every answer it gave, for you to change any of them, and, as the settings' Autopilot section says, the Base the board made is landed on the trunk. The Autopilot line on the tile.";
 const AUTOPILOT_RE = /^[ \t]+autopilot\.?[ \t]*$/im;
 const autopilotOf = md => AUTOPILOT_RE.test(md || "");
 function dueOf(md) {

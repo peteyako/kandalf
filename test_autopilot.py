@@ -23,7 +23,8 @@ class Landing(Fake):
     def start(self, store, job, again=False, told=None):
         got = super().start(store, job, again, told)
         self.prompts = getattr(self, "prompts", []) + [job]
-        return {**got, "repos": [{"name": "app", "worktree": f"/x/{job['key']}", "trunk": self.trunk}]}
+        trunk = self.trunk if self.trunk is not None else job.get("base")  # None: each story cut from its own Base
+        return {**got, "repos": [{"name": "app", "worktree": f"/x/{job['key']}", "trunk": trunk}]}
 
 
 class Autopilot(unittest.TestCase):
@@ -345,6 +346,219 @@ class Alone(unittest.TestCase):
         fake, said = self.run_ready("main")
         self.assertEqual(fake.told, [])
         self.assertTrue(any("merging it is yours" in s for s in said))
+
+
+class TrunkLanding(unittest.TestCase):
+    """A story on autopilot whose Base the board made lands that Base on the trunk once it is wholly done,
+    as the store's autopilotMerge, autopilotSquash and autopilotPush settings say."""
+
+    TITLES = {"PLN-90": "One", "PLN-91": "Two"}
+
+    def setUp(self):
+        self.store = stores.Store(tempfile.mkdtemp())
+        self.clock = 1000
+        self.fake = Landing(trunk=None, now=lambda: self.clock)
+        quiet = contextlib.redirect_stdout(io.StringIO())
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
+        self.done, self.master_lines = set(), "  Autopilot\n  Base: autopilot/pln-70\n  Sessions: 2\n"
+
+    # A story on its own.
+    def alone(self, lines, keys=("PLN-80",)):
+        self.store.parallel = len(keys)
+        board = "## In flight\n\n" + "".join(f"- [ ] {k} **On its own.**\n{lines.replace('KEY', k.lower())}" for k in keys)
+        pickup.tick(self.store, in_flight(self.store, "## In flight\n"), sessions=self.fake)
+        pickup.tick(self.store, in_flight(self.store, board), sessions=self.fake)
+        for j in pickup.load(self.store)["jobs"]:
+            self.fake.idle.add(j["id"])
+        board = board.replace("**On its own.**\n", "**On its own.**\n  **Ready for review:** green.\n")
+        self.clock += 600
+        self.alone_board = board
+        return self.alone_again()
+
+    def alone_again(self, landed=None, on_trunk=None):
+        """A tick and a look at the story on its own, with git's answers to landed and on_trunk given."""
+        board, real = self.alone_board, (autopilot.landed, autopilot.on_trunk)
+        self.clock += 600
+        pickup.tick(self.store, in_flight(self.store, board), sessions=self.fake)
+        if landed is not None:
+            autopilot.landed, autopilot.on_trunk = (lambda store, job: landed), (lambda store, job: on_trunk)
+        try:
+            return autopilot.look(self.store, reader.Snapshot(self.store, {self.store.build: board}), sessions=self.fake)
+        finally:
+            autopilot.landed, autopilot.on_trunk = real
+
+    def test_a_story_on_its_own_on_base_but_not_the_trunk_is_sent_back_to_land_it_again(self):
+        self.alone("  Autopilot\n  Base: autopilot/KEY\n")
+        self.fake.idle.add(pickup.load(self.store)["jobs"][-1]["id"])  # it stopped, its tile still in flight
+        self.alone_again(landed=True, on_trunk=False)
+        self.assertIn("autopilot/pln-80 didn't land on the trunk", self.fake.told[-1])
+        self.assertIn("Land autopilot/pln-80 on main", self.fake.told[-1])
+        self.assertNotIn("fast-forward autopilot/pln-80 to it", self.fake.told[-1])  # its merge onto Base is behind it
+        self.assertEqual(pickup.load(self.store)["autopilot"]["merges"]["PLN-80"], 2)
+
+    def test_a_base_still_at_the_trunk_because_the_merge_onto_it_failed_is_not_taken_for_landed(self):
+        self.alone("  Autopilot\n  Base: autopilot/KEY\n")
+        self.fake.idle.add(pickup.load(self.store)["jobs"][-1]["id"])
+        self.alone_again(landed=False, on_trunk=True)
+        self.assertIn("its merge onto autopilot/pln-80 didn't land", self.fake.told[-1])
+
+    def test_a_ready_story_on_its_own_base_is_sent_its_merge_then_the_landing_on_the_trunk(self):
+        self.alone("  Autopilot\n  Base: autopilot/KEY\n")
+        self.assertEqual(len(self.fake.told), 1)
+        told = self.fake.told[0]
+        self.assertLess(told.index("fast-forward autopilot/pln-80 to it"), told.index("Land autopilot/pln-80 on main"))
+        self.assertIn("into one, its subject carrying PLN-80", told.split("Land autopilot/pln-80")[1])
+        self.assertIn("`git merge --ff-only autopilot/pln-80`", told)
+        self.assertNotIn("push main", told)
+        self.assertEqual(pickup.load(self.store)["autopilot"]["lands"], {"PLN-80": "autopilot/pln-80"})
+
+    def test_the_landing_squashes_and_pushes_as_the_settings_say(self):
+        self.store.autopilot_squash, self.store.autopilot_push = False, True
+        self.alone("  Autopilot\n  Base: autopilot/KEY\n")
+        landing = self.fake.told[0].split("Land autopilot/pln-80 on main")[1]
+        self.assertNotIn("Squash the commits", landing)
+        self.assertIn("Then push main.", landing)
+
+    def test_with_autopilot_merge_off_a_story_stops_on_its_base(self):
+        self.store.autopilot_merge = False
+        self.alone("  Autopilot\n  Base: autopilot/KEY\n")
+        self.assertEqual(len(self.fake.told), 1)
+        self.assertIn("fast-forward autopilot/pln-80 to it", self.fake.told[0])
+        self.assertNotIn("on main", self.fake.told[0])
+
+    def test_a_base_a_person_wrote_is_never_landed_on_the_trunk(self):
+        self.alone("  Autopilot\n  Base: shared-work\n")
+        self.assertEqual(len(self.fake.told), 1)
+        self.assertIn("fast-forward shared-work to it", self.fake.told[0])
+        self.assertNotIn("on main", self.fake.told[0])
+        job = {"key": "PLN-80", "title": "T", "text": "", "autopilot": True, "base": "shared-work"}
+        self.assertIn("landing shared-work on the trunk is the person's", pickup.prompt(self.store, job, "b", Path("/x/wt")))
+
+    def test_one_landing_per_trunk_at_a_time(self):
+        self.alone("  Autopilot\n  Base: autopilot/KEY\n", keys=("PLN-80", "PLN-81"))
+        self.assertEqual([re.search(r"about (PLN-\d+)", t).group(1) for t in self.fake.told], ["PLN-80"])
+
+    def test_the_prompt_says_the_board_sends_the_landing_and_with_the_setting_off_says_what_it_did(self):
+        job = {"key": "PLN-80", "title": "T", "text": "", "autopilot": True, "base": "autopilot/pln-80"}
+        on = pickup.prompt(self.store, job, "b", Path("/x/wt"))
+        self.assertNotIn("Don't merge autopilot/pln-80 anywhere", on)
+        self.assertIn("the board tells you to land autopilot/pln-80 on the trunk", on)
+        self.assertIn("on the trunk", autopilot.nudge(self.store, "PLN-80"))
+        self.store.autopilot_merge = False
+        off = pickup.prompt(self.store, job, "b", Path("/x/wt"))
+        self.assertIn("Don't merge autopilot/pln-80 anywhere.", off)
+        self.assertNotIn("on the trunk", off)
+        self.assertEqual(autopilot.nudge(self.store, "PLN-80"), autopilot.NUDGE.format(key="PLN-80"))
+        sub = {**job, "key": "PLN-81", "base": "autopilot/pln-70", "master": "PLN-70"}
+        self.store.autopilot_merge = True
+        self.assertIn("the board sends it to PLN-70's session, not yours", pickup.prompt(self.store, sub, "b", Path("/x/wt")))
+
+    # A master.
+    def board(self):
+        def tile(k):
+            return f"- [{'x' if k in self.done else ' '}] {k} **{self.TITLES[k]}.**\n  Part of PLN-70.\n"
+        flying = "".join(tile(k) for k in self.TITLES if k not in self.done)
+        landed = "".join(tile(k) for k in self.TITLES if k in self.done)
+        return f"## In flight\n\n- [ ] PLN-70 **Dark mode.**\n{self.master_lines}{flying}\n## Done\n\n{landed}"
+
+    def snap(self):
+        return reader.Snapshot(self.store, {self.store.build: self.board()})
+
+    def tick(self):
+        self.clock += 600
+        pickup.tick(self.store, in_flight(self.store, self.board()), sessions=self.fake, snap=self.snap())
+
+    def look(self):
+        return autopilot.look(self.store, self.snap(), sessions=self.fake)
+
+    def job(self, key):
+        return next(j for j in reversed(pickup.load(self.store)["jobs"]) if j["key"] == key)
+
+    def master_ready(self, keep=()):
+        """Every sub-story landed (those in keep still at work, told to merge), and the master's report written."""
+        self.store.parallel = 2  # the master's session starts beside one still finishing its merge
+        pickup.tick(self.store, in_flight(self.store, "## In flight\n"), sessions=self.fake)
+        self.tick()
+        for k in keep:
+            with pickup.ledger.Ledger(self.store).change() as state:
+                next(j for j in state["jobs"] if j["key"] == k)["closing"] = True
+        self.done = set(self.TITLES)
+        for k in self.TITLES:
+            if k not in keep:
+                self.fake.live.discard(self.job(k)["id"])
+        self.tick()
+        self.tick()
+        self.fake.idle.add(self.job("PLN-70")["id"])
+        self.master_lines += "  **Ready for review:** report written.\n"
+        self.tick()
+
+    def to_master(self):
+        return [t for t in self.fake.told if "about PLN-70" in t]
+
+    def test_a_ready_master_whose_sub_stories_have_all_landed_is_sent_the_landing(self):
+        self.master_ready()
+        self.look()
+        self.assertEqual(len(self.to_master()), 1)
+        told = self.to_master()[0]
+        self.assertIn("Land autopilot/pln-70 on main", told)
+        self.assertIn("PLN-90 and PLN-91", told)  # the squashed commit's body names its sub-stories
+        self.assertNotIn("fast-forward autopilot/pln-70 to it", told)  # the master's own branch isn't merged
+        self.assertTrue(self.job("PLN-70").get("tidy"))
+
+    def test_with_autopilot_merge_off_a_ready_master_is_not_landed(self):
+        self.store.autopilot_merge = False
+        self.master_ready()
+        self.look()
+        self.assertEqual(self.to_master(), [])
+
+    def test_no_landing_while_a_sub_story_is_still_merging_onto_base(self):
+        self.master_ready(keep=("PLN-91",))
+        self.look()
+        self.assertEqual(self.to_master(), [])
+        self.fake.live.discard(self.job("PLN-91")["id"])  # its merge finished
+        self.tick()
+        self.look()
+        self.assertEqual(len(self.to_master()), 1)
+
+    def test_a_landing_that_did_not_land_is_counted_and_sent_back_and_one_that_did_is_told_to_finish(self):
+        self.master_ready()
+        self.look()
+        real = autopilot.on_trunk
+        try:
+            for n in range(2, autopilot.MERGE_LIMIT + 2):
+                self.fake.idle.add(self.job("PLN-70")["id"])  # it stopped, the master still in flight
+                self.tick()
+                autopilot.on_trunk = lambda store, job: False
+                self.look()
+            sent_back = [t for t in self.to_master() if "didn't land on the trunk" in t]
+            self.assertEqual(len(sent_back), autopilot.MERGE_LIMIT - 1)
+            self.assertIn("Land autopilot/pln-70 on main", sent_back[0])
+            self.assertEqual(pickup.load(self.store)["autopilot"]["merges"]["PLN-70"], autopilot.MERGE_LIMIT)
+        finally:
+            autopilot.on_trunk = real
+
+    def test_a_ready_master_whose_session_is_gone_is_resumed_by_its_landing(self):
+        self.master_ready()
+        self.fake.live.discard(self.job("PLN-70")["id"])
+        self.tick()
+        self.assertEqual(self.job("PLN-70")["state"], "lost")
+        self.look()
+        self.assertEqual(len(self.to_master()), 1)
+        self.assertIn("Land autopilot/pln-70 on main", self.to_master()[0])
+
+    def test_a_landing_that_landed_with_the_master_still_in_flight_is_told_to_finish(self):
+        self.master_ready()
+        self.look()
+        self.fake.idle.add(self.job("PLN-70")["id"])
+        self.tick()
+        real = autopilot.on_trunk
+        autopilot.on_trunk = lambda store, job: True
+        try:
+            self.look()
+        finally:
+            autopilot.on_trunk = real
+        self.assertIn("landed autopilot/pln-70 on the trunk", self.to_master()[-1])
 
 
 class Landed(unittest.TestCase):

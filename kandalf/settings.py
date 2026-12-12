@@ -62,6 +62,16 @@ EDITABLE = {
                    "help": "Push each parked story's branch to its repo's remote when the board looks at it, so the "
                            "work is kept off this machine too. A branch the board rebased replaces only the board's own "
                            "earlier push, never commits someone else pushed."},
+    "autopilotMerge": {"kind": "bool", "section": "Autopilot", "label": "Land on the trunk",
+                       "help": "When a story on autopilot is wholly done (a master: every sub-story landed and its report "
+                               "written), its session lands the story's Base on the trunk it was cut from: rebased, then the "
+                               "trunk fast-forwarded. Only a Base the board made (autopilot/<key>). Off: the story stops on "
+                               "its Base, and landing it is yours."},
+    "autopilotSquash": {"kind": "bool", "section": "Autopilot", "label": "Squash the landing",
+                        "help": "Squash a Base landed on the trunk into one commit whose subject carries the story's key. "
+                                "Off: its commits land as they are."},
+    "autopilotPush": {"kind": "bool", "section": "Autopilot", "label": "Push the trunk",
+                      "help": "Push the trunk after a story on autopilot lands on it. Off: the push is yours."},
 }
 
 # What each fact in the panel's About this store means; they are set in board.json.
@@ -87,13 +97,15 @@ def _effective(store) -> dict:
     return {"pickup": store.pickup, "agent": store.agent, "model": store.model, "permission": store.permission,
             "parallel": store.parallel, "sessions": store.sessions, "fullSuiteOnMerge": store.full_suite_on_merge,
             "trunk": store.trunk, "worktree": store.worktree_pattern, "tidy": store.tidy, "push": store.push, "commitDelay": store.commit_delay(),
-            "parkedRebase": store.parked_rebase, "parkedPush": store.parked_push}
+            "parkedRebase": store.parked_rebase, "parkedPush": store.parked_push,
+            "autopilotMerge": store.autopilot_merge, "autopilotSquash": store.autopilot_squash, "autopilotPush": store.autopilot_push}
 
 
 def _defaults(store) -> dict:
     return {"pickup": False, "agent": "claude", "model": agent.default_model(), "permission": "auto",
             "parallel": 1, "sessions": 2, "fullSuiteOnMerge": False, "trunk": stores.default_trunk(store.app),
-            "worktree": stores.WORKTREE, "tidy": True, "push": True, "commitDelay": 300, "parkedRebase": 10, "parkedPush": True}
+            "worktree": stores.WORKTREE, "tidy": True, "push": True, "commitDelay": 300, "parkedRebase": 10, "parkedPush": True,
+            "autopilotMerge": True, "autopilotSquash": True, "autopilotPush": False}
 
 
 def _read(store) -> dict:

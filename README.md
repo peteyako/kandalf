@@ -233,12 +233,13 @@ One tile works at a time unless `"parallel"` in `board.json` allows more. When t
 
 ### Autopilot
 
-Tick **Autopilot** in a story's dialog and walk away: the story and every sub-story under it run to done without you. It writes an `Autopilot` line on the tile, and a `Base: autopilot/<key>` line too when the story has no Base of its own or from a master: autopilot lands work only on a Base branch, never on the trunk. The board cuts that branch from the trunk when the first session starts.
+Tick **Autopilot** in a story's dialog and walk away: the story and every sub-story under it run to done without you. It writes an `Autopilot` line on the tile, and a `Base: autopilot/<key>` line too when the story has no Base of its own or from a master: autopilot lands work on that Base branch, never straight on the trunk. The board cuts that branch from the trunk when the first session starts.
 
 - **Questions.** Each session is told nobody will answer: where it would ask you, it decides with its own recommendation and writes the answer on its tile as a `**Decision YYYY-MM-DD:**` line, then carries on. Anything that needs your permission (a push, production, a merge anywhere but Base, taking a `No pickup` off a tile) is left undone and said on its Handoff line.
 - **Keeping it going.** At each look the board tells a session that stopped without finishing to decide and carry on (at once when it asked something or was interrupted, after five minutes idle otherwise, so one waiting on its own command isn't stopped), and restarts one that is gone. A story nudged eight times with nothing changing on its tile, or whose merge didn't land three times, is left to you, said once on the console. What autopilot did is kept in the board's job ledger, so a restarted server carries on where it was.
-- **Landing.** A master's ready sub-stories on autopilot are merged by its **Merge finished sub-stories** run: one at a time, each rebased onto the Base the one before it moved, so sub-stories finished together don't conflict past repair. A ready story on its own is sent its merge. Only one merge onto a Base is under way at once. A merge that didn't land is sent back to its session to fix. Nothing is squashed or pushed, and a story is merged only when it was cut from its own Base, never from the trunk.
-- **The report.** Once every sub-story has landed, the master's session (pickup starts one, as it always does) gathers the decision lines into a numbered `## Questions answered by Claude` log in the plan doc, Q1, Q2 and on, with what each would cost to change, writes an `## Autopilot report` above it, and marks the master ready. Base isn't merged anywhere: that's yours.
+- **Landing.** A master's ready sub-stories on autopilot are merged by its **Merge finished sub-stories** run: one at a time, each rebased onto the Base the one before it moved, so sub-stories finished together don't conflict past repair. A ready story on its own is sent its merge. Only one merge onto a Base is under way at once. A merge that didn't land is sent back to its session to fix. Nothing is squashed or pushed on the way, and a story is merged only when it was cut from its own Base, never from the trunk.
+- **Landing on the trunk.** With `autopilotMerge` on (the default, in the settings panel's **Autopilot** section), a story whose Base the board made (`autopilot/<key>`) lands that Base on the trunk it was cut from once it is wholly done: a story on its own right after its merge onto Base, in the same reply; a master once every sub-story has landed on Base, none is still merging, and its report is written. The board sends the story's session the steps, in each repo it works in: rebase Base onto the trunk (a conflict stops it, Base left as it was), squash it into one commit carrying the key (`autopilotSquash`), run the full suite when `fullSuiteOnMerge` or a `Tests: full` line asks, fast-forward the trunk (`git merge --ff-only` where it is checked out, stopping if that checkout has uncommitted changes), and push the trunk (`autopilotPush`, off by default). Then the session closes the story. One landing per trunk is under way at a time. A landing that didn't land is sent back to fix and counts toward the three tries. A Base a person wrote may be shared, so it is never landed on the trunk: the story stops on it, and landing it is yours. Stories already in Done when you turn the setting on are left to you.
+- **The report.** Once every sub-story has landed, the master's session (pickup starts one, as it always does) gathers the decision lines into a numbered `## Questions answered by Claude` log in the plan doc, Q1, Q2 and on, with what each would cost to change, writes an `## Autopilot report` above it, and marks the master ready. With `autopilotMerge` off, Base isn't merged anywhere: that's yours.
 - **Changing an answer.** Reply on the master's tile, e.g. "Q3: the other option". Its session marks the change in the log and files it as a new sub-story with your answer as its decision; autopilot runs and lands it like the others, then tells the master to bring its report up to date.
 
 ### Stats
@@ -361,7 +362,7 @@ Only the board applies links and sub-story moves. A tile moved by hand, in an ed
 
 ## Settings
 
-A store's `board.json` is optional; every key has a default. You can edit it by hand or with the ⚙ button in the board's header, which covers pickup, agent, model, permission mode, stories at once, sessions, full suite on merge, trunk, worktrees, tidy, push, commit delay and how often parked stories are rebased. Each setting shows its default and, once `board.json` sets it, a mark and a Reset button. Save writes only what you changed (Reset removes the key), and pickup follows without a restart. The store's other facts (name, key, port, folder, repos, branch pattern) are listed read-only; set those in `board.json`.
+A store's `board.json` is optional; every key has a default. You can edit it by hand or with the ⚙ button in the board's header, which covers pickup, agent, model, permission mode, stories at once, sessions, full suite on merge, trunk, worktrees, tidy, push, commit delay, how often parked stories are rebased, and how far autopilot lands a finished story (land on the trunk, squash, push). Each setting shows its default and, once `board.json` sets it, a mark and a Reset button. Save writes only what you changed (Reset removes the key), and pickup follows without a restart. The store's other facts (name, key, port, folder, repos, branch pattern) are listed read-only; set those in `board.json`.
 
 | Key | Default | What it does |
 |---|---|---|
@@ -388,6 +389,9 @@ A store's `board.json` is optional; every key has a default. You can edit it by 
 | `commitDelay` | `300` | Seconds of quiet before the queue commits. |
 | `parkedRebase` | `10` | Minutes between the server's looks at the parked stories, rebasing the ones behind their trunk. `0` turns the timer off, leaving the Rebase buttons. |
 | `parkedPush` | `true` | Those looks push each parked story's branch to its repo's remote, when it has one. A branch the board rebased replaces only the board's own earlier push. |
+| `autopilotMerge` | `true` | A story on [autopilot](#autopilot), once wholly done, has its session land its Base on the trunk it was cut from: only a Base the board made (`autopilot/<key>`). `false`: the story stops on its Base and landing it is yours. |
+| `autopilotSquash` | `true` | That landing is squashed into one commit whose subject carries the story's key. |
+| `autopilotPush` | `false` | The trunk is pushed after that landing. |
 
 Environment variables:
 
@@ -500,7 +504,7 @@ kandalf/
   tiles.py                reads and edits board markdown: tiles, their attribute lines, the session line, and a
                           snapshot of the Build board, the Plan board and the archive log (index, lineage, In flight tiles)
   pickup.py               hands a tile in In flight to an agent
-  autopilot.py            runs a story on autopilot to done: nudges, restarts and merges onto its Base, each look
+  autopilot.py            runs a story on autopilot to done: nudges, restarts, merges onto its Base and lands Base on the trunk, each look
   drafts.py               drafts a decision's options: the research doc's reading, the draft's session and worktree
   organize.py             the map's Organize: the stories sorted, the prompt, ORGANIZE.md's reading, the run's session and worktree
   split.py                a card's Split: the story read, the prompt, SPLIT.md's reading, the run (organize's lifecycle, its own slot)

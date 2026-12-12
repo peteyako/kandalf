@@ -373,22 +373,48 @@ AUTOPILOT = """
 
 Autopilot: {key} is on autopilot (its tile or a master's has an Autopilot line). Nobody is watching it and nobody will answer a question, so never stop to ask one, and don't wait in plan mode or on a question prompt. Where you would ask the person, decide it yourself: take what the plan doc, this repo's docs and the decisions already on these tiles lean toward, the smallest change that keeps the plan's intent, and of two such the one that is cheaper to undo. Write each answer on your own tile, as an indented line of its own, before you act on it: `**Decision YYYY-MM-DD:** <the question, as you would have asked it>: <your answer>, because <why>. Also considered: <the other options>.` Then carry on. Something that needs the person's permission (a push, production, {anywhere}, taking a "No pickup" off a tile) isn't yours to do on autopilot: leave it undone, say so on the "Handoff:" line, and carry on with the rest. {landing}
 
-If tiles say they are part of {key} (sub-stories, on the Build board, the Plan board or the archive log) and every one of them is done, they have landed on {base}, and your work is the report. Gather every Decision line on them, and on {key}, into a section `## Questions answered by Claude` of {key}'s plan doc (make the doc, filed as the Build board's header says, if there is none), numbered Q1, Q2 and on in the order they were made and never renumbered: for each, the question, the answer and why, the options also considered, the commits that carry it, what a change would cost (cheap, moderate or expensive), and the earlier answers it rests on. Above it, a section `## Autopilot report`: what landed on {base}, story by story, with its commits and the tests that ran; the full suite's result, if a merge ran it; what was left for the person (permissions, tiles that say No pickup, blockers outside the story) and what didn't finish. Then write your Ready for review line: the report in a few lines, a link to it, and that the person can reply on this tile to change any answer ("Q3: the other option"). Don't merge {base} anywhere.
+If tiles say they are part of {key} (sub-stories, on the Build board, the Plan board or the archive log) and every one of them is done, they have landed on {base}, and your work is the report. Gather every Decision line on them, and on {key}, into a section `## Questions answered by Claude` of {key}'s plan doc (make the doc, filed as the Build board's header says, if there is none), numbered Q1, Q2 and on in the order they were made and never renumbered: for each, the question, the answer and why, the options also considered, the commits that carry it, what a change would cost (cheap, moderate or expensive), and the earlier answers it rests on. Above it, a section `## Autopilot report`: what landed on {base}, story by story, with its commits and the tests that ran; the full suite's result, if a merge ran it; what was left for the person (permissions, tiles that say No pickup, blockers outside the story) and what didn't finish. Then write your Ready for review line: the report in a few lines, a link to it, and that the person can reply on this tile to change any answer ("Q3: the other option"). {report_end}
 
 If the person replies to change answers, never rewrite an answer in the log: add `**Changed YYYY-MM-DD:** <their answer>. Follow-up: <key>.` under it, and check which later answers rested on it. File each change as a new sub-story at the top of the Build board's In flight column, saying it is part of {key}, with the person's answer as its Decision line and a Base line naming {base}; group changes to the same code into one sub-story and keep the rest apart. Then stop: the board runs them, lands them, and tells you when to bring the report up to date."""
 
 
+def board_made(key: str, base) -> bool:
+    """Whether base is the Base branch the board writes for a story ticked onto autopilot (autopilot/<key>,
+    board.html's withAutopilot): the only Base autopilot lands on the trunk. A Base a person wrote may be shared."""
+    return bool(base) and base == f"autopilot/{key.lower()}"
+
+
+def lands_on_trunk(store, job) -> bool:
+    """Whether autopilot lands a job's Base on the trunk once the story is wholly done: the store's
+    "autopilotMerge" is on and the Base is the board's own for this story (board_made), not a master's."""
+    return store.autopilot_merge and board_made(job["key"], job.get("base"))
+
+
 def autopilot_paragraph(store, job) -> str:
     """What a session on autopilot is told after the house rules (AUTOPILOT), or "" for one that isn't.
-    A story with no Base line is told its landing is the person's: autopilot never merges into the trunk."""
+    A story with no Base line is told its landing is the person's. With the store's "autopilotMerge"
+    off, autopilot never merges into the trunk; with it on, a story whose Base the board made is told
+    the board sends it the step that lands that Base on the trunk (lands_on_trunk), a sub-story that
+    its master's session is sent it, and a story on a Base a person wrote that landing it is the person's."""
     if not job.get("autopilot"):
         return ""
-    base = job.get("base")
+    key, base, on = job["key"], job.get("base"), store.autopilot_merge
     if base:
-        return AUTOPILOT.format(key=job["key"], base=base, anywhere=f"a merge anywhere but {base}",
-                                landing=f"When you are ready for review, the board lands the story on {base} itself; don't do it yourself.")
-    return AUTOPILOT.format(key=job["key"], base="its Base branch", anywhere="any merge",
-                            landing="This story has no Base line, and autopilot never merges into the trunk, so landing it is the person's: say so on your Ready for review line.")
+        landing = f"When you are ready for review, the board lands the story on {base} itself; don't do it yourself."
+        report_end = f"Don't merge {base} anywhere."
+        master = job.get("master") or job.get("of")
+        if on and lands_on_trunk(store, job):
+            landing += f" Once it has landed there and the story is wholly done, the board tells you to land {base} on the trunk it was cut from."
+            report_end = f"Then stop: the board sends you the step that lands {base} on the trunk; don't merge it before that."
+        elif on and master and board_made(master, base):
+            landing += f" Landing {base} on the trunk comes once every sub-story of {master} is done, and the board sends it to {master}'s session, not yours."
+        elif on:
+            landing += f" {base} is a Base a person wrote, so landing {base} on the trunk is the person's: say so on your Ready for review line."
+        return AUTOPILOT.format(key=key, base=base, anywhere=f"a merge anywhere but {base}", landing=landing, report_end=report_end)
+    why = ("autopilot lands on the trunk only a Base it made (autopilot/<key>)" if on
+           else "autopilot never merges into the trunk")
+    return AUTOPILOT.format(key=key, base="its Base branch", anywhere="any merge", report_end="Don't merge its Base branch anywhere.",
+                            landing=f"This story has no Base line, and {why}, so landing it is the person's: say so on your Ready for review line.")
 
 
 def autopilot_base(store, job, repos) -> list:
@@ -589,6 +615,13 @@ def _cuts_of(store, job) -> list:
         return job["repos"]
     main = store.main_repo
     return [{"name": main.name, "worktree": job["worktree"], "trunk": main.trunk}] if job.get("worktree") and main else []
+
+
+def repo_trunk(store, cut):
+    """The trunk of the repo a cut is in, as board.json names it (not the branch the cut was taken
+    from): what autopilot lands a Base on. None for a repo the store doesn't know."""
+    repo = store.repo(cut["name"]) if store.repos else None
+    return repo.trunk if repo else (None if store.repos else store.trunk)
 
 
 def story_trunk(store, repo, job=None, tile_text: str = "") -> str:
@@ -1236,7 +1269,46 @@ def nothing_to_merge(store, job) -> bool:
     return bool(cuts)
 
 
-def reply_text(store, job, text: str, actions=(), interrupted: bool = False, snap=None) -> str:
+def landing_steps(store, job, cuts, snap) -> dict:
+    """The steps that land a job's Base on the trunk it was cut from (autopilot's, lands_on_trunk), by
+    name, in the order they are done: a rebase onto the trunk; a squash into one commit carrying the
+    key, if the store's "autopilotSquash" says; the full suite, if full_suite_on_merge says; the trunk
+    fast-forwarded; and the trunk pushed, if "autopilotPush" says. In every repo the story works in,
+    each against its own trunk (repo_trunk). snap: the tiles.Snapshot, for the sub-stories the squashed
+    commit names."""
+    key, base = job["key"], job["base"]
+    trunks = [(c, repo_trunk(store, c) or store.trunk) for c in cuts]
+    if len(trunks) > 1:
+        trunk, ref, tier = "its repo's trunk", "<trunk>", "every test tier each repo has"
+        which = " (in each repo its own: " + ", ".join(f"{c['name']} {t}" for c, t in trunks) + ")"
+        subtasks = ", ".join(f"`- [ ] **Full suite** on {c['name']} {t}`" for c, t in trunks)
+    else:
+        trunk = ref = trunks[0][1] if trunks else store.trunk
+        which, tier, subtasks = "", "every test tier this repo has", f"`- [ ] **Full suite** on {trunk}`"
+    subs = sorted((k for k, t in (snap.index() if snap is not None else {}).items() if t.get("parent") == key), key=store.num)
+    body = (f"its body listing the sub-stories it brings, by key ({joined(subs)})" if subs
+            else "its body saying what the commits it replaces did")
+    steps = {"land": (f"Land {base} on {trunk}{which}, the branch it was cut from: in your worktree, switch to {base} (no other "
+                      f"worktree has it checked out) and rebase it onto {trunk}. If that conflicts, `git rebase --abort`, leave "
+                      f"{base} as it was, and stop.")}
+    if store.autopilot_squash:
+        steps["land_squash"] = (f"Squash the commits {base} has beyond {trunk} (from `git merge-base {ref} {base}`) into one, "
+                                f"its subject carrying {key}, {body}.")
+    if full_suite_on_merge(store, key, snap):
+        steps["land_suite"] = (f"Run the full suite on {base}, {tier}: it checks what lands on {trunk}. Skip it only if the rebase "
+                               f"left {base} where it was and the full suite has already passed on that commit. It is a sub-task on "
+                               f"{key}'s tile: add {subtasks} there before you start, and tick {'each' if len(trunks) > 1 else 'it'} "
+                               f"when it has passed. If it fails, stop before any step after it and say what failed on that line "
+                               f"and on this tile's \"Handoff:\" line.")
+    steps["land_ff"] = (f"Fast-forward {trunk} to {base}, so there is no merge commit: where {trunk} is checked out, "
+                        f"`git merge --ff-only {base}` there, and if that checkout has uncommitted changes, stop and say so. "
+                        f"Then switch your worktree back to {job.get('branch') or 'your own branch'}, so {base} isn't left checked out.")
+    if store.autopilot_push:
+        steps["land_push"] = f"Then push {trunk}."
+    return steps
+
+
+def reply_text(store, job, text: str, actions=(), interrupted: bool = False, snap=None, land: bool = False) -> str:
     """What a reply from the board tells the session: the words typed, then the review steps
     ticked (STEPS, done in that order, in every repo the story works in), which its rules leave
     to the reviewer. The go-ahead is for those steps only; a reply without steps withholds them.
@@ -1248,7 +1320,10 @@ def reply_text(store, job, text: str, actions=(), interrupted: bool = False, sna
     store's "fullSuiteOnMerge" or the nearest "Tests: full" line asks (full_suite_on_merge). A
     sub-story's merge does so only if it is the last of its master's sub-stories
     (still_to_merge), and says the suite waits if it isn't. A master only in the archive counts as
-    none: the story's own tile owns the suite."""
+    none: the story's own tile owns the suite.
+    land: autopilot's landing of the story's Base on the trunk follows (landing_steps), after the merge
+    if there is one, and closes the story as a merge does; the full suite then runs in the landing,
+    on what lands on the trunk, not after the merge."""
     key = job["key"]
     said = f"The person on the Build board has replied about {key}" + (":\n\n" + text if text else ".")
     if interrupted:
@@ -1259,7 +1334,7 @@ def reply_text(store, job, text: str, actions=(), interrupted: bool = False, sna
         return (f"{said}\n\nThere is nothing to merge: the story's branch has no commits beyond its trunk and nothing uncommitted, "
                 "in every repo it works in. Don't squash, merge or push. Take the \"Ready for review\" line off the tile and say on "
                 "its \"Handoff:\" line that there was nothing to merge. " + CLOSES)
-    if not actions:
+    if not actions and not land:
         back = (" If it sends you back to work on the story, take the tile's \"Ready for review\" line off while you work and put it back when you are done."
                 if job.get("ready") else "")
         return (f"{said}\n\nAct on it.{back} Keep the tile's \"Handoff:\" line current. {RERUN} "
@@ -1310,13 +1385,17 @@ def reply_text(store, job, text: str, actions=(), interrupted: bool = False, sna
                      f"{master}'s sub-stories to merge, and {', '.join(left)} {'is' if len(left) == 1 else 'are'} still to.")
         if "suite" in steps:
             order.insert(order.index("merge") + 1, "suite")
+    if land:  # the suite runs in the landing, on what lands on the trunk
+        landing = landing_steps(store, job, cuts, snap)
+        steps.update(landing)
+        order = [s for s in order if s != "suite"] + list(landing)
     if "merge" in actions:
         if job.get("rebased"):
             waits += (f"\n\nThe board rebased this branch onto {trunk} while it was parked, after its gates ran: "
                       f"run the tests for what {key} changes before you fast-forward {trunk}.")
     listed = "\n".join(f"{n}. {steps[s]}" for n, s in enumerate(order, 1))
     first = "First do what they wrote above. Then do these" if text else "They ask you to do these"
-    if "merge" in actions:
+    if "merge" in actions or land:
         done = """When they are done, take the "Ready for review" line off the tile and say what you did on its "Handoff:" line. """ + CLOSES
     else:
         done = """When they are done, keep the "Ready for review" line on the tile, since the story still waits to be merged, say what you did on its "Handoff:" line, and stop. Don't move the tile to Done."""
@@ -1325,7 +1404,7 @@ def reply_text(store, job, text: str, actions=(), interrupted: bool = False, sna
             f"{RERUN} If a step can't be done cleanly (a conflict, a failing gate), stop there and say why on the tile's \"Handoff:\" line. {done}")
 
 
-def reply(store, key: str, text: str, actions=(), *, sessions: Sessions = SESSIONS, snap=None):
+def reply(store, key: str, text: str, actions=(), *, sessions: Sessions = SESSIONS, snap=None, land: bool = False):
     """The message box on a tile's session: send what was typed, and any review steps ticked
     (squash, merge, push), into the same conversation (reply_text), Claude or Copilot alike. A
     session at work is interrupted: stopped mid-step, and told to act on it and carry on. An
@@ -1337,12 +1416,14 @@ def reply(store, key: str, text: str, actions=(), *, sessions: Sessions = SESSIO
     worktree (start, again), given the reply after its take-over prompt. Refused while the story's
     branch is being rebased (ledger.rebasing), as no session may start there then.
     snap: the tiles.Snapshot of the board's files, which says whether a sub-story's merge is its
-    master's last, and what the "Tests:" lines say (reply_text)."""
+    master's last, and what the "Tests:" lines say (reply_text).
+    land: autopilot's own, never the page's: the session also lands the story's Base on the trunk
+    (reply_text), and is told to merge as far as the ledger goes (the tidy and closing marks)."""
     text, actions = (text or "").strip(), list(actions or [])
     wrong = [a for a in actions if a not in ACTIONS]
     if wrong:
         return f"{', '.join(wrong)} is not an action: squash, merge, push or close"
-    if not text and not actions:
+    if not text and not actions and not land:
         return "the message is empty"
     with ledger.Ledger(store).change() as state:
         job = next((j for j in reversed(state["jobs"]) if j["key"] == key), None)
@@ -1368,7 +1449,7 @@ def reply(store, key: str, text: str, actions=(), *, sessions: Sessions = SESSIO
                 sessions.stop(job["id"])
             except (OSError, subprocess.SubprocessError) as e:
                 return f"its session couldn't be stopped to take the reply: {e}"
-        said = told_first(store, job, reply_text(store, job, text, actions, interrupted, snap))
+        said = told_first(store, job, reply_text(store, job, text, actions, interrupted, snap, land))
         if parked_aside:  # it left a handoff: its old conversation isn't resumed
             told, how = {"state": "failed", "error": "it was paused"}, "given your reply"
         else:
@@ -1383,11 +1464,12 @@ def reply(store, key: str, text: str, actions=(), *, sessions: Sessions = SESSIO
                     return f"not sent: {why}. Its session was stopped to take the reply; {back}"
                 return f"not sent: {why}"
             told, how = taken, f"taken over by a new session ({told.get('error') or 'its conversation could not be resumed'}) to take your reply"
-        line = ledger.begin(job, told, sessions.now(), how + (f" ({', '.join(s for s in ACTIONS if s in actions)})" if actions else ""))
+        named = [s for s in ACTIONS if s in actions] + (["land on the trunk"] if land else [])
+        line = ledger.begin(job, told, sessions.now(), how + (f" ({', '.join(named)})" if named else ""))
         job.pop("waiting", None)
-        if "merge" in actions:
+        if "merge" in actions or land:
             job["tidy"] = True  # tidy_merged tidies the story once its tile is in Done
-        ledger.close(job, ("merge" in actions or CLOSE in actions) and not interrupted)  # it may move its own tile to Done: tick leaves it to finish
+        ledger.close(job, ("merge" in actions or land or CLOSE in actions) and not interrupted)  # it may move its own tile to Done: tick leaves it to finish
         _report(store, job, line, sessions)
         return None
 

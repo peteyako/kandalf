@@ -127,6 +127,22 @@ class Settings(unittest.TestCase):
         settings.apply(s, {"parkedPush": None})
         self.assertTrue(s.parked_push)
 
+    def test_the_autopilot_settings_land_and_squash_but_do_not_push_unless_board_json_says(self):
+        s = self.store({})
+        v = settings.view(s)
+        keys = ("autopilotMerge", "autopilotSquash", "autopilotPush")
+        self.assertEqual([v["defaults"][k] for k in keys], [True, True, False])
+        self.assertEqual([v["effective"][k] for k in keys], [True, True, False])
+        self.assertEqual({v["fields"][k]["section"] for k in keys}, {"Autopilot"})
+        self.assertEqual((s.autopilot_merge, s.autopilot_squash, s.autopilot_push), (True, True, False))
+        settings.apply(s, {"autopilotMerge": False, "autopilotSquash": False, "autopilotPush": True})
+        self.assertEqual([self.on_disk()[k] for k in keys], [False, False, True])
+        self.assertEqual((s.autopilot_merge, s.autopilot_squash, s.autopilot_push), (False, False, True))
+        settings.apply(s, {k: None for k in keys})
+        self.assertEqual((s.autopilot_merge, s.autopilot_squash, s.autopilot_push), (True, True, False))
+        with self.assertRaises(settings.SettingsError):
+            settings.apply(s, {"autopilotPush": "yes"})
+
     def test_parked_rebase_defaults_to_ten_and_takes_zero(self):
         s = self.store({})
         v = settings.view(s)

@@ -66,8 +66,13 @@ board.json:
                                      BOARD_COMMIT_DELAY in the environment overrides it
       "parkedRebase": 10,            minutes between looks that rebase the parked stories' branches
                                      onto their trunk (parked.py; default 10; 0: only by button)
-      "parkedPush": true             those looks push each parked branch to its remote, when its
+      "parkedPush": true,            those looks push each parked branch to its remote, when its
                                      repo has one (parked.push_cut; default true)
+      "autopilotMerge": true,        a story on autopilot, once wholly done, has its session land its
+                                     board-made Base (autopilot/<key>) on the trunk it was cut from
+                                     (autopilot.py; default true; false: Base is the person's to land)
+      "autopilotSquash": true,       that landing is squashed into one commit carrying the key (default true)
+      "autopilotPush": false         the trunk is pushed after that landing (default false)
     }
 
 pickup.md, at the top of the store, optional: the working rules every Claude session is
@@ -255,6 +260,9 @@ class Store:
         rebase = cfg.get("parkedRebase")
         self.parked_rebase = 10 if rebase is None else max(0, int(rebase))  # minutes; 0: only by button
         self.parked_push = bool(cfg.get("parkedPush", True))  # a parked story's branch is pushed to its remote
+        self.autopilot_merge = bool(cfg.get("autopilotMerge", True))  # a finished autopilot story's Base lands on its trunk
+        self.autopilot_squash = bool(cfg.get("autopilotSquash", True))  # squashed into one commit, carrying the key
+        self.autopilot_push = bool(cfg.get("autopilotPush", False))  # and the trunk pushed after it
         self.tidy = bool(cfg.get("tidy", True))
         self.hooks = bool(cfg.get("hooks", True))  # false: kandalf init --no-hooks, and serve leaves them out
         self.push = bool(cfg.get("push", True))
