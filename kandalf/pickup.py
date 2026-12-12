@@ -1955,7 +1955,7 @@ def _rev(repo_path: Path, ref: str) -> str:
     return _git(repo_path, "rev-parse", "--verify", "--quiet", ref).stdout.strip()
 
 
-def _tidy_merged_one(store, job, tile, sessions, log) -> list:
+def _tidy_merged_one(store, job, tile, sessions, log, done=()) -> list:
     """Tidy one story merged from the board whose tile is in Done (tidy_merged). Where its branch
     was pushed is noted on the job first (with the branch's commit and its trunk's), as tidy
     deletes the local branch and its config; only a repo whose local branch git shows to be in its
@@ -1988,7 +1988,7 @@ def _tidy_merged_one(store, job, tile, sessions, log) -> list:
         if kept:
             _said_once(store, job, "tidy_said", "; ".join(kept), log)
         return [l for l in lines if l not in kept]
-    based, base_remote = _tidy_base(store, job)
+    based, base_remote, base_gone = _tidy_base(store, job, done)
     lines += based
     with ledger.Ledger(store).change() as state:
         now_job = _job_in(state, job)
@@ -1997,20 +1997,30 @@ def _tidy_merged_one(store, job, tile, sessions, log) -> list:
                 now_job.pop(field, None)
             if base_remote:  # its Base on the remote goes as its branch does (_drop_remotes)
                 now_job["remote"] = {**now_job.get("remote", {}), **base_remote}
+            if base_gone:  # the board's own delete: a Base gone for this reason has landed (autopilot.on_trunk)
+                now_job["base_gone"] = {**now_job.get("base_gone", {}), **base_gone}
     for line in lines:
         log(f"{key} merged: {line}")
     return lines
 
 
-def _tidy_base(store, job) -> tuple:
+def _tidy_base(store, job, done=()) -> tuple:
     """Delete a tidied autopilot story's own Base (autopilot/<its key>, board_made; never a Base a
     person wrote, nor a master's) in each repo it works in where git shows that Base in the repo's
-    trunk (_contained), after its landing. A Base not in the trunk yet is kept. (lines for the
-    console, {entry key: remote entry}) for each deleted Base that has a remote-tracking ref,
-    deleted there by _drop_remotes under the rules a story's branch is."""
-    base, lines, remote = job.get("base"), [], {}
-    if not board_made(job["key"], base):
-        return lines, remote
+    trunk (_contained), once the story was told to land it there (its job's "land"). A Base not in
+    the trunk yet is kept, and so is one a live story works on: another job naming it as its Base
+    or cut from it, still marked to be tidied, or not ended with its tile outside Done (done: the
+    keys in Done). (lines for the console, {entry key: remote entry} for each deleted Base that has
+    a remote-tracking ref, deleted there by _drop_remotes under the rules a story's branch is,
+    {repo name: the commit deleted}.)"""
+    base, lines, remote, gone = job.get("base"), [], {}, {}
+    if not job.get("land") or not board_made(job["key"], base):
+        return lines, remote, gone
+    users = sorted({o["key"] for o in _latest_jobs(store) if o["key"] != job["key"]
+                    and (o.get("base") == base or any(c.get("trunk") == base for c in _cuts_of(store, o)))
+                    and (o.get("tidy") or (o["state"] != "ended" and o["key"] not in done))}, key=store.num)
+    if users:
+        return [f"kept Base {base}: {joined(users)} still work{'s' if len(users) == 1 else ''} on it"], remote, gone
     cuts = _cuts_of(store, job)
     for cut in cuts:
         repo = store.repo(cut["name"])
@@ -2029,10 +2039,11 @@ def _tidy_base(store, job) -> tuple:
             lines.append(f"kept Base {base}{at}: {cut_base.stderr.strip() or 'git branch -D failed'}")
             continue
         lines.append(f"deleted Base {base}{at} (was {tip[:7]}), landed on {repo.trunk}")
+        gone[repo.name] = tip
         if found:
             remote[f"{repo.name} {base}"] = {"repo": repo.name, "remote": found, "branch": base, "trunk": repo.trunk,
                                               "tip": tip, "trunk_at": trunk_at}
-    return lines, remote
+    return lines, remote, gone
 
 
 def _drop_remotes(store, job, now: float, log) -> list:
@@ -2110,7 +2121,7 @@ def tidy_merged(store, snap, *, sessions: Sessions = SESSIONS, now=None, log=log
     said = []
     for job in _latest_jobs(store):
         if job.get("tidy") and job["key"] in done and job["state"] != "started" and job.get("branch"):
-            said += _tidy_merged_one(store, job, done[job["key"]], sessions, log)
+            said += _tidy_merged_one(store, job, done[job["key"]], sessions, log, set(done))
     for job in _latest_jobs(store):
         if job.get("remote") and not job.get("tidy"):
             said += _drop_remotes(store, job, now, log)

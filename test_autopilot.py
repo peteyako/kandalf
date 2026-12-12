@@ -516,6 +516,29 @@ class TrunkLanding(unittest.TestCase):
         self.assertEqual([self.about(t) for t in self.fake.told], ["PLN-80", "PLN-80"])  # sent back, PLN-81 still waits
         self.assertIn("autopilot/pln-80 didn't land on the trunk", self.fake.told[-1])
 
+    def test_a_story_taken_off_autopilot_mid_landing_no_longer_holds_its_trunk_and_is_said_once(self):
+        self.alone("  Autopilot\n  Base: autopilot/KEY\n", keys=("PLN-80", "PLN-81"))
+        self.git.move("autopilot/pln-80", "pln-80")
+        self.stops("PLN-80")
+        self.alone_board = self.alone_board.replace("  Autopilot\n", "", 1)  # the person took PLN-80's Autopilot line off
+        said = self.again()
+        self.assertEqual([self.about(t) for t in self.fake.told], ["PLN-80", "PLN-81"])
+        self.assertEqual(len([s for s in said if "PLN-80" in s and "no longer holds main" in s]), 1)
+        self.assertEqual([s for s in self.again() if "no longer holds" in s], [])
+
+    def test_a_story_given_up_mid_landing_no_longer_holds_its_trunk_nor_is_sent_it_again(self):
+        for limit, part in ((autopilot.LIMIT, "counts"), (autopilot.TOTAL_LIMIT, "totals")):
+            with self.subTest(part):
+                self.setUp()
+                self.alone("  Autopilot\n  Base: autopilot/KEY\n", keys=("PLN-80", "PLN-81"))
+                self.git.move("autopilot/pln-80", "pln-80")
+                with pickup.ledger.Ledger(self.store).change() as state:
+                    state["autopilot"][part]["PLN-80"] = limit
+                self.stops("PLN-80")
+                said = self.again()
+                self.assertEqual([self.about(t) for t in self.fake.told], ["PLN-80", "PLN-81"])
+                self.assertTrue(any("no longer holds main" in s for s in said))
+
     def test_a_story_on_its_own_on_base_but_not_the_trunk_is_sent_back_to_land_it_again(self):
         self.alone("  Autopilot\n  Base: autopilot/KEY\n")
         self.git.move("autopilot/pln-80", "pln-80")
@@ -682,15 +705,25 @@ class TrunkLanding(unittest.TestCase):
         self.look()
         self.assertIn("landed autopilot/pln-70 on the trunk", self.to_master()[-1])
 
-    def test_a_master_landing_whose_base_the_tidy_deleted_is_not_a_failed_landing(self):
+    def test_a_master_whose_base_someone_deleted_mid_landing_is_not_taken_for_landed(self):
         self.master_ready()
         self.look()
-        self.git.move("main", "autopilot/pln-70")
-        self.git("branch", "-D", "autopilot/pln-70")
+        self.git("branch", "-D", "autopilot/pln-70")  # its sub-stories' work never reached main
         self.stops("PLN-70")
         self.tick()
-        self.look()
-        self.assertIn("landed autopilot/pln-70 on the trunk", self.to_master()[-1])
+        said = self.look()
+        self.assertEqual(len(self.to_master()), 1)  # neither told it landed nor sent to land a Base that is gone
+        self.assertTrue(any("autopilot/pln-70 is gone, and the board didn't delete it" in s for s in said))
+
+    def test_a_base_the_tidy_deleted_after_its_landing_counts_as_on_the_trunk(self):
+        self.git.work("autopilot/pln-70")
+        tip = self.git("rev-parse", "autopilot/pln-70").stdout.strip()
+        self.git.move("main", "autopilot/pln-70")
+        self.git("branch", "-D", "autopilot/pln-70")
+        job = {"key": "PLN-70", "base": "autopilot/pln-70", "branch": "pln-70",
+               "repos": [{"name": "app", "worktree": str(self.git.path), "trunk": "autopilot/pln-70"}]}
+        self.assertFalse(autopilot.on_trunk(self.store, job))  # gone, and nothing says the board deleted it
+        self.assertTrue(autopilot.on_trunk(self.store, {**job, "base_gone": {"app": tip}}))
 
     def test_a_merge_the_person_sent_to_a_master_is_not_taken_for_a_landing(self):
         self.store.autopilot_merge = False
@@ -780,6 +813,7 @@ class TidyBase(unittest.TestCase):
         self.assertFalse(self.has(self.base, self.origin))
         self.assertTrue(any(l == f"deleted branch {self.base} on origin" for l in said))
         self.assertNotIn("land", pickup.load(self.store)["jobs"][-1])
+        self.assertIn(self.store.main_repo.name, pickup.load(self.store)["jobs"][-1]["base_gone"])  # the board's own delete, kept
 
     def test_a_base_not_in_the_trunk_is_kept(self):
         said = self.run_it()  # dev was never fast-forwarded: the story is in Done on its Base
@@ -792,6 +826,23 @@ class TidyBase(unittest.TestCase):
         self.land()
         self.run_it()
         self.assertTrue(self.has("shared-work"))
+
+    def test_a_base_whose_story_was_never_told_to_land_is_kept(self):
+        with pickup.ledger.Ledger(self.store).change() as state:
+            state["jobs"][-1].pop("land")  # a merge the person sent: the story never landed Base on the trunk
+        self.land()
+        self.run_it()
+        self.assertTrue(self.has(self.base))
+
+    def test_a_base_a_live_story_still_works_on_is_kept(self):
+        self.land()
+        with pickup.ledger.Ledger(self.store).change() as state:
+            state["jobs"].append({"key": "PLN-08", "title": "Sub", "id": "s9", "state": "idle", "branch": "pln-08", "base": self.base,
+                                  "repos": [{"name": self.store.main_repo.name, "worktree": "/x/w", "trunk": self.base}]})
+        said = self.run_it()
+        self.assertTrue(self.has(self.base))
+        self.assertIn(f"kept Base {self.base}: PLN-08 still works on it", said)
+        self.assertFalse(self.has(self.branch))  # its own branch still goes
 
     def test_nothing_is_deleted_with_tidy_off(self):
         self.setUp(tidy=False)
