@@ -845,6 +845,31 @@ class TrunkLine(unittest.TestCase):
         self.again()
         self.assertIn("it landed autopilot/pln-80 on the trunk", self.fake.told[-1])
 
+    def test_a_trunk_line_written_after_the_cut_is_not_landed_on_and_is_said_once(self):
+        self.git.move("release", "main")
+        self.git.work("release")
+        self.git.move("autopilot/pln-80", "main")  # cut from main: the tile had no Trunk line then
+        self.git.work("pln-80", on="autopilot/pln-80")
+        board = "## In flight\n\n- [ ] PLN-80 **On its own.**\n  Autopilot\n  Base: autopilot/pln-80\n"
+        pickup.tick(self.store, in_flight(self.store, "## In flight\n"), sessions=self.fake)
+        pickup.tick(self.store, in_flight(self.store, board), sessions=self.fake)
+        self.fake.idle.add(self.job("PLN-80")["id"])
+        self.alone_board = board.replace("**On its own.**\n", "**On its own.**\n  **Ready for review:** green.\n") + "  Trunk: release\n"
+        said = self.again() + self.again()
+        self.assertEqual(len(self.fake.told), 1)
+        self.assertIn("fast-forward autopilot/pln-80 to it", self.fake.told[0])  # its merge onto Base goes on
+        self.assertNotIn("Land ", self.fake.told[0])
+        self.assertEqual(len([s for s in said if "Trunk line changed to release after it was cut from main" in s]), 1)
+
+    def test_a_story_whose_autopilot_base_is_gone_has_its_trunk_line_for_its_trunk(self):
+        self.git.work("release")
+        app = stores.Repo("app", self.git.path, "main", True)
+        cut = {"key": "PLN-80", "base": "autopilot/pln-80", "trunk": "release",
+               "repos": [{"name": "app", "worktree": str(self.git.path), "trunk": "autopilot/pln-80"}]}
+        self.assertEqual(pickup.story_trunk(self.store, app, cut), "release")  # the Base the tidy deleted
+        self.assertEqual(pickup.story_trunk(self.store, app, {k: v for k, v in cut.items() if k != "repos"}), "release")  # no cut yet
+        self.assertEqual(pickup.story_trunk(self.store, app, {**cut, "trunk": "nowhere"}), "main")
+
     def test_a_trunk_line_no_repo_has_is_not_landed_on_and_is_said_once(self):
         said = self.alone(lines="  Autopilot\n  Base: autopilot/KEY\n  Trunk: nowhere\n")
         self.assertEqual(len(self.fake.told), 1)

@@ -275,10 +275,24 @@ def _look(store, snap, sessions, state, memo, by_key, on) -> list:
                 f"landing {j['base']} on it is yours", once=key)
         return bool(missing)
 
+    def trunk_changed(key, j) -> bool:
+        """Whether a story's Trunk line on its tile (its family text, as entered reads it) isn't the one its
+        job was cut from: said once, and landing it is the person's. The job is never brought up to date
+        from the tile, as rebasing a Base cut from one branch onto another would carry the first one's commits."""
+        if key not in by_key or not store.autopilot_merge or not pickup.board_made(key, j.get("base")):
+            return False
+        now = reader.trunk(pickup.family_text(by_key, key) + "\n" + (by_key[key].get("context") or ""))
+        if (now or None) == (j.get("trunk") or None):
+            return False
+        say(f"{key} is on autopilot, but its Trunk line changed to {now or 'none'} after it was cut from "
+            f"{' and '.join(sorted({t for _, t in trunks(j) if t})) or 'the trunk'}: landing {j['base']} is yours", once=key)
+        return True
+
     def may_land(key, j):
         """Whether a story may be sent (or sent again) the steps that land its Base on the trunk now. One
-        given up on is not, and that is said once: landing it is the person's."""
-        if not store.autopilot_merge:
+        given up on is not, nor one whose Trunk line changed since it was cut (trunk_changed), and that is
+        said once: landing it is the person's."""
+        if not store.autopilot_merge or trunk_changed(key, j):
             return False
         if gave_up(key):
             say(f"{key} is on autopilot, but it was given up on: landing it on the trunk is yours", once=key)
@@ -418,7 +432,7 @@ def _look(store, snap, sessions, state, memo, by_key, on) -> list:
                 if busy(latest[key]["base"]):
                     continue
                 missing_trunk(key, latest[key])
-                if pickup.lands_on_trunk(store, latest[key]):  # merged onto Base, then Base landed on the trunk, in one reply
+                if pickup.lands_on_trunk(store, latest[key]) and not trunk_changed(key, latest[key]):  # merged onto Base, then Base landed on the trunk, in one reply
                     if may_land(key, latest[key]):
                         land(key, latest[key], ["merge"], "Autopilot: the story is ready, so land it.")
                     continue

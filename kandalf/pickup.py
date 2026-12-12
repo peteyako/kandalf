@@ -664,14 +664,17 @@ def repo_trunk(store, cut):
 def story_trunk(store, repo, job=None, tile_text: str = "") -> str:
     """The branch a story is cut from and merged into in a repo: the one its worktree there was
     cut from (the job's record), else the branch its Base line names (tile_text's, else the
-    job's) when the repo has it, else the repo's trunk. An autopilot Base that is gone (the board
-    deletes one once it has landed on the trunk, _tidy_base) gives way to the repo's trunk."""
+    job's) when the repo has it, else the job's Trunk line's branch when the repo has it, else the
+    repo's trunk. An autopilot Base that is gone (the board deletes one once it has landed on the
+    trunk, _tidy_base) gives way to the same."""
+    trunk = (job or {}).get("trunk")
+    fallback = trunk if trunk and stores.has_branch(repo.path, trunk) else repo.trunk
     for cut in _cuts_of(store, job) if job else []:
         if cut["name"] == repo.name and cut.get("trunk"):
             gone = cut["trunk"].startswith("autopilot/") and cut["trunk"] != repo.trunk and not stores.has_branch(repo.path, cut["trunk"])
-            return repo.trunk if gone else cut["trunk"]
+            return fallback if gone else cut["trunk"]
     base = reader.base(tile_text) or (job or {}).get("base")
-    return base if base and stores.has_branch(repo.path, base) else repo.trunk
+    return base if base and stores.has_branch(repo.path, base) else fallback
 
 
 def as_story(store, repo, job=None, tile_text: str = ""):
