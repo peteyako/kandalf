@@ -1910,7 +1910,10 @@ function renamingHTML(r, hidden) {
 const namesMoved = (boards, names) => !!boards && (boards.build !== names.build || boards.plan !== names.plan);
 const pickupFor = key => key ? pickups.jobs.findLast(j => j.key === key || (j.with || []).includes(key)) : undefined;
 const reposTag = repos => repos.length ? `<span class="repos" title="Its ${AGENT} session works in ${esc(repos.join(", "))}">⎇ ${esc(repos.join(", "))}</span>` : "";
-const baseTag = base => base ? `<span class="repos base" title="Cut from and merged into ${esc(base)}, not the store's trunk (${esc(STORE_TRUNK)})">⑂ ${esc(base)}</span>` : "";
+// The card's Base tag; an autopilot story's names its Trunk line's branch too, the one its Base is cut from and lands on.
+const baseTag = (base, trunk = "") => !base ? "" : trunk
+  ? `<span class="repos base" title="Its sessions are cut from and merged into ${esc(base)}, which is cut from ${esc(trunk)} and lands on it">⑂ ${esc(base)} ← ${esc(trunk)}</span>`
+  : `<span class="repos base" title="Cut from and merged into ${esc(base)}, not the store's trunk (${esc(STORE_TRUNK)})">⑂ ${esc(base)}</span>`;
 const testsTag = tests => tests === "full" ? `<span class="repos tests" title="Runs the full suite on ${esc(STORE_TRUNK)} when it is merged from the board">🧪 full suite</span>` : "";
 const modelTag = model => model ? `<span class="model" title="Its ${AGENT} session runs on ${esc(model)}, not the store's default (${esc(STORE_MODEL)})">◈ ${esc(model)}</span>` : "";
 const STOPPED = { idle: "idle", lost: "gone", paused: "paused" };  // a session that isn't at work, as the tile says it
@@ -2613,7 +2616,7 @@ function noteParts(text) {
 }
 function storyParts(card, colName) {
   const subs = [], desc = [];
-  let session = null, model = "", repos = [], base = "", tests = "", status = null, ready = null;
+  let session = null, model = "", repos = [], base = "", trunk = "", tests = "", status = null, ready = null;
   const options = isDecisionCol(colName || "") ? optionLineIdx(card.body) : new Set();
   card.body.forEach((line, i) => {
     const m = line.match(SUB_RE);
@@ -2626,11 +2629,12 @@ function storyParts(card, colName) {
     else if (MODEL_RE.test(line)) model = line.match(MODEL_RE)[1];
     else if (REPOS_RE.test(line)) repos = reposIn(line);
     else if (BASE_RE.test(line)) base = line.match(BASE_RE)[1];
+    else if (TRUNK_RE.test(line)) trunk = line.match(TRUNK_RE)[1];
     else if (TESTS_RE.test(line)) tests = line.match(TESTS_RE)[1].toLowerCase();
-    else if (TASK_RE.test(line) || DUE_RE.test(line) || AUTOPILOT_RE.test(line) || TRUNK_RE.test(line)) { /* the task tag, the due chip, the Autopilot box and the Base field show them */ }
+    else if (TASK_RE.test(line) || DUE_RE.test(line) || AUTOPILOT_RE.test(line)) { /* the task tag, the due chip and the Autopilot box show them */ }
     else if (line.trim()) desc.push(line.trim());
   });
-  return { subs, desc, session, model, repos, base, tests, status, ready };
+  return { subs, desc, session, model, repos, base, trunk, tests, status, ready };
 }
 // The columns minimized in this browser, each as "<board file>#<column name>", kept per store. A minimized column
 // shows its name and count only; nothing in the board file changes.
@@ -3399,7 +3403,7 @@ function renderGhost({ ghost, cards }, sec) {
 // sec: the card's column, whose other cards may be folded into it.
 function renderCard(c, sec) {
   const { key, prio, est, title, desc } = splitCard(c.text);
-  const { subs, desc: storyDesc, session, model, repos, base, tests, ready } = storyParts(c, sec.name);
+  const { subs, desc: storyDesc, session, model, repos, base, trunk, tests, ready } = storyParts(c, sec.name);
   const kids = kidsOf(key, renderIndex), isStory = subs.length > 0 || kids.length > 0;
   // Its sub-stories in this column are folded in as tiles; the rest are listed with where they are.
   const folded = foldedKids(c, sec.cards, renderIndex);
@@ -3418,7 +3422,7 @@ function renderCard(c, sec) {
   el.draggable = true; el.dataset.id = c.id;
   if (notMerged) el.title = `Done, but not merged into ${base || STORE_TRUNK} yet: ` + notMerged.join(", ");
   const check = c.check !== null ? `<span class="check${c.check ? " on" : ""}" data-act="toggle">${c.check ? "✓" : ""}</span>` : "";
-  const keyTag = (key ? `<span class="key" title="${fmtFiled(c)}">${key}</span>` : "") + masterTag(kids) + chip + taskTag(taskHere) + draftTagHTML(key, sec) + (plain ? "" : pickupTag(key, sec, session) + modelTag(model) + reposTag(repos) + baseTag(base) + testsTag(tests)) + linkTag(linkedTo(key, renderEdges)) + prioTag(prio) + estTag(est) + dueTag(dueOf(cardMarkdown(c)), localToday(), isDoneCol(sec.name));
+  const keyTag = (key ? `<span class="key" title="${fmtFiled(c)}">${key}</span>` : "") + masterTag(kids) + chip + taskTag(taskHere) + draftTagHTML(key, sec) + (plain ? "" : pickupTag(key, sec, session) + modelTag(model) + reposTag(repos) + baseTag(base, trunk) + testsTag(tests)) + linkTag(linkedTo(key, renderEdges)) + prioTag(prio) + estTag(est) + dueTag(dueOf(cardMarkdown(c)), localToday(), isDoneCol(sec.name));
   if (!isStory) {
     // A bare title line with the description on the next line reads as one description.
     const body = faceBody(trimBlank(c.body), sec.name).filter(line => !sessionLine(line) && !MODEL_RE.test(line) && !REPOS_RE.test(line) && !BASE_RE.test(line) && !TRUNK_RE.test(line) && !TESTS_RE.test(line) && !TASK_RE.test(line) && !DUE_RE.test(line) && !AUTOPILOT_RE.test(line) && !statusLine(line) && readyLine(line) === null);

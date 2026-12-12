@@ -20,7 +20,7 @@ const page = new Function(
    let MODELS = ["opus", "sonnet"];
    const localStorage = null;  // the page's remembered settings: none here
    ${html.slice(start, end)}
-   return { minId, toggledMin, foldable, foldedAll, foldButton, columnHeadHTML, cardMarkdown, movesWith, blockedBy, decisionLine, decisionOf, isDecisionCol, splitCard, sessionsOf, readyLine, inline, keyLinks, tileFacts, tileIndex, kidsOf, blocking, decisionsFor, blocksOf, inRing, optionsOf, draftOf, draftTag, optionRows, useText, faceBody, onlyOptionsDiffer, sectionIdMap, subTaskLines, pollsFor, blockerLines, blockerRowsHTML, answerKey, relatedTo, whereLabel, columnLayout, foldedTree, cardKey, sessionLine, storyParts, parse, modelOf, taskOf, dueOf, isTask, scrollPlaces, buildState, buildStats, withModel, withTask, withDue, taskBoxState, dialogPlain, baseOf, withBase, testsOf, withTests, inheritedTests, autopilotOf, withAutopilot, inheritedAutopilot, inheritedBase, trunkOf, withBaseField, baseFieldOf, versionLabel, reposOf, withRepos, statusLine, readyLine, handoffLine, statusParts, statusToast, noteParts, pickupHintShows, readsAsBoard, pickupTag, sessionHTML, wakeButton, queueButton, sessionState, wantsReply, canMessage, jobView, draftView, cardLook, replyHTML, mergeAllHTML, mergesInto, isPickupColumn, serialize, isDoneCol, isParkedCol, parkedOnBuild, columnKindAttr, cardStance, STATS, parkedLine, dropAsksToMerge, squashWaits, parkedHTML, replyDrafts, withParkedColumn, settingsHTML, settingsChanges, modelField, domainOf, domainName, tileDomains, mapGraph, mapLayout, mapStats, mapHideDone, mapToggle, mapShiftClick, combineShown, combineBody, combineDeleteNote, combineTitleHTML, suggestionFor, enterCommits, switchFills, mapKeepShown, mapBoxed, mapRegionAt, mapFiling, mapFiledText, mapPending, mapWithPending, mapSpelt, mapUndoable, organizeReviewHTML, organizeSend, organizeChangedText, organizeFiledText, splitLabel, splitReviewHTML, splitSend, splitCreatedText, splitOffered, dueLook, dueTag, taskTag, cardPlain, dueSortKey: c => SORTS.due(c), DUE_SOON_DAYS, agentMark, columnKind, kindTaken, doubledKinds, boardNames, boardLabel, ownName, pickable, boardOrder, renamingNotice, renamingHTML, namesMoved,
+   return { minId, toggledMin, foldable, foldedAll, foldButton, columnHeadHTML, cardMarkdown, movesWith, blockedBy, decisionLine, decisionOf, isDecisionCol, splitCard, sessionsOf, readyLine, inline, keyLinks, tileFacts, tileIndex, kidsOf, blocking, decisionsFor, blocksOf, inRing, optionsOf, draftOf, draftTag, optionRows, useText, faceBody, onlyOptionsDiffer, sectionIdMap, subTaskLines, pollsFor, blockerLines, blockerRowsHTML, answerKey, relatedTo, whereLabel, columnLayout, foldedTree, cardKey, sessionLine, storyParts, parse, modelOf, taskOf, dueOf, isTask, scrollPlaces, buildState, buildStats, withModel, withTask, withDue, taskBoxState, dialogPlain, baseOf, withBase, testsOf, withTests, inheritedTests, autopilotOf, withAutopilot, inheritedAutopilot, inheritedBase, trunkOf, baseTag, withBaseField, baseFieldOf, versionLabel, reposOf, withRepos, statusLine, readyLine, handoffLine, statusParts, statusToast, noteParts, pickupHintShows, readsAsBoard, pickupTag, sessionHTML, wakeButton, queueButton, sessionState, wantsReply, canMessage, jobView, draftView, cardLook, replyHTML, mergeAllHTML, mergesInto, isPickupColumn, serialize, isDoneCol, isParkedCol, parkedOnBuild, columnKindAttr, cardStance, STATS, parkedLine, dropAsksToMerge, squashWaits, parkedHTML, replyDrafts, withParkedColumn, settingsHTML, settingsChanges, modelField, domainOf, domainName, tileDomains, mapGraph, mapLayout, mapStats, mapHideDone, mapToggle, mapShiftClick, combineShown, combineBody, combineDeleteNote, combineTitleHTML, suggestionFor, enterCommits, switchFills, mapKeepShown, mapBoxed, mapRegionAt, mapFiling, mapFiledText, mapPending, mapWithPending, mapSpelt, mapUndoable, organizeReviewHTML, organizeSend, organizeChangedText, organizeFiledText, splitLabel, splitReviewHTML, splitSend, splitCreatedText, splitOffered, dueLook, dueTag, taskTag, cardPlain, dueSortKey: c => SORTS.due(c), DUE_SOON_DAYS, agentMark, columnKind, kindTaken, doubledKinds, boardNames, boardLabel, ownName, pickable, boardOrder, renamingNotice, renamingHTML, namesMoved,
             setNames: n => applyNames(n),
             setRepos: list => { STORE_REPOS = list; },
             setTrunk: name => { STORE_TRUNK = name; },
@@ -739,6 +739,21 @@ test("a Base line names the branch a story is cut from; withBase writes it where
   assert.equal(page.baseOf("PLN-02 **Two.**\n  base: `release/2.0`."), "release/2.0");
   assert.equal(page.storyParts({ body: ["  Base: feature/x", "  Some words."] }).base, "feature/x");
   assert.deepEqual(page.storyParts({ body: ["  Base: feature/x", "  Some words."] }).desc, ["Some words."]);
+});
+
+test("an autopilot card's Base tag names the Trunk line's branch its Base is cut from", () => {
+  const parts = page.storyParts({ body: ["  Base: autopilot/pln-194", "  Trunk: demo-world", "  Some words."] });
+  assert.equal(parts.base, "autopilot/pln-194");
+  assert.equal(parts.trunk, "demo-world");
+  assert.deepEqual(parts.desc, ["Some words."]);
+  const tag = page.baseTag(parts.base, parts.trunk);
+  assert.match(tag, /⑂ autopilot\/pln-194 ← demo-world</);
+  assert.match(tag, /title="[^"]*cut from demo-world[^"]*"/);
+  assert.doesNotMatch(tag, /store's trunk \(dev\)/);  // the trunk it lands on is demo-world, not dev
+  const plain = page.baseTag("feature/x", "");
+  assert.match(plain, /⑂ feature\/x</);
+  assert.doesNotMatch(plain, /←/);
+  assert.equal(page.baseTag("", ""), "");
 });
 
 test("a Tests line asks for the full suite on merge; withTests writes it only when it differs from what the tile gets anyway", () => {
