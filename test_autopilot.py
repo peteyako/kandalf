@@ -870,6 +870,63 @@ class TrunkLine(unittest.TestCase):
         self.assertEqual(pickup.story_trunk(self.store, app, {k: v for k, v in cut.items() if k != "repos"}), "release")  # no cut yet
         self.assertEqual(pickup.story_trunk(self.store, app, {**cut, "trunk": "nowhere"}), "main")
 
+    def ticked_late(self, cut_from, lines):
+        """PLN-80 enters In flight with a Base: release line and no Autopilot, and is cut from cut_from;
+        then its tile's lines become lines, as ticking the Autopilot box writes them. What the ticks said."""
+        self.git.move("release", "main")
+        self.git.work("release")
+        self.git.work("pln-80", on=cut_from)
+        self.fake.trunk = cut_from
+        before = "## In flight\n\n- [ ] PLN-80 **On its own.**\n  Base: release\n"
+        pickup.tick(self.store, in_flight(self.store, "## In flight\n"), sessions=self.fake)
+        pickup.tick(self.store, in_flight(self.store, before), sessions=self.fake)
+        self.assertNotIn("autopilot", self.job("PLN-80"))
+        self.alone_board = "## In flight\n\n- [ ] PLN-80 **On its own.**\n" + lines
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            for _ in range(2):
+                self.clock += 600
+                pickup.tick(self.store, in_flight(self.store, self.alone_board), sessions=self.fake)
+        return out.getvalue()
+
+    def test_a_story_ticked_onto_autopilot_after_its_cut_is_brought_onto_its_base(self):
+        said = self.ticked_late("release", self.LINES.replace("KEY", "pln-80"))
+        job = self.job("PLN-80")
+        self.assertEqual((job["base"], job["trunk"], job["autopilot"]), ("autopilot/pln-80", "release", True))
+        self.assertEqual([c["trunk"] for c in job["repos"]], ["autopilot/pln-80"])
+        self.assertEqual(self.git("rev-parse", "autopilot/pln-80").stdout, self.git("rev-parse", "release").stdout)
+        self.assertEqual(said.count("PLN-80 is on autopilot now: cut autopilot/pln-80 from release in app"), 1)
+        self.fake.idle.add(job["id"])
+        self.alone_board = self.alone_board.replace("**On its own.**\n", "**On its own.**\n  **Ready for review:** green.\n")
+        self.again()
+        self.assertEqual(len(self.fake.told), 1)
+        told = self.fake.told[0]
+        self.assertIn("fast-forward autopilot/pln-80 to it", told)  # merged onto its Base, not straight onto release
+        self.assertIn("Land autopilot/pln-80 on release", told)
+
+    def test_a_story_ticked_onto_autopilot_with_no_trunk_line_is_brought_onto_its_base_from_the_trunk(self):
+        self.ticked_late("main", "  Autopilot\n  Base: autopilot/pln-80\n")
+        job = self.job("PLN-80")
+        self.assertEqual((job["base"], job["autopilot"]), ("autopilot/pln-80", True))
+        self.assertNotIn("trunk", job)
+        self.assertEqual(self.git("rev-parse", "autopilot/pln-80").stdout, self.git("rev-parse", "main").stdout)
+
+    def test_a_story_ticked_onto_autopilot_whose_trunk_line_is_not_where_it_was_cut_from_keeps_its_cut_and_is_said_once(self):
+        said = self.ticked_late("main", self.LINES.replace("KEY", "pln-80"))
+        job = self.job("PLN-80")
+        self.assertEqual(job["base"], "release")
+        self.assertEqual([c["trunk"] for c in job["repos"]], ["main"])
+        self.assertFalse(self.git.has("autopilot/pln-80"))
+        self.assertEqual(said.count("PLN-80 is on autopilot now, but it was cut from main, not release"), 1)
+
+    def test_a_queued_story_ticked_onto_autopilot_takes_its_tiles_base_and_trunk_line(self):
+        tiles = in_flight(self.store, "## In flight\n\n- [ ] PLN-80 **On its own.**\n" + self.LINES.replace("KEY", "pln-80"))
+        job = {"key": "PLN-80", "state": "waiting", "base": "release"}
+        said = pickup.onto_autopilot(self.store, job, {t["key"]: t for t in tiles})
+        self.assertEqual((job["base"], job["trunk"], job["autopilot"]), ("autopilot/pln-80", "release", True))
+        self.assertIn("PLN-80 is on autopilot now", said)
+        self.assertIsNone(pickup.onto_autopilot(self.store, job, {t["key"]: t for t in tiles}))  # nothing more to bring
+
     def test_a_trunk_line_no_repo_has_is_not_landed_on_and_is_said_once(self):
         said = self.alone(lines="  Autopilot\n  Base: autopilot/KEY\n  Trunk: nowhere\n")
         self.assertEqual(len(self.fake.told), 1)

@@ -462,6 +462,68 @@ def autopilot_base(store, job, repos) -> list:
     return said
 
 
+def onto_autopilot(store, job, by_key: dict):
+    """Bring a job onto autopilot when its tile was ticked onto it after the job was made (entered reads the
+    tile once). A job not yet cut takes the tile's Base, Trunk and Autopilot lines as entered would. A job
+    already cut is brought onto the tile's autopilot/<key> Base (its own or a master's) only when that Base
+    would be cut from the branch the story was cut from in every repo (its Trunk line's where the repo has
+    it, else the repo's trunk): the Base is cut there where a repo hasn't it, and the story merges onto it.
+    One cut from another branch keeps its cut, as a story keeps the base it was cut from, said once. A job
+    told to merge or mid-landing is left as it is. What to say, or None."""
+    key = job["key"]
+    if key not in by_key or job.get("tidy") or job.get("land"):
+        return None
+    whole = family_text(by_key, key) + "\n" + (by_key[key].get("context") or "")
+    if not reader.autopilot(whole):
+        return None
+    base, trunk = reader.base(whole), reader.trunk(whole)
+    cuts = _cuts_of(store, job)
+    if not cuts:  # nothing cut yet: the tile's lines as they are now
+        if (job.get("base"), job.get("trunk"), job.get("autopilot")) == (base, trunk, True):
+            return None
+        for field, value in (("base", base), ("trunk", trunk)):
+            if value:
+                job[field] = value
+            else:
+                job.pop(field, None)
+        job["autopilot"] = True
+        return f"{key} is on autopilot now: its session starts on {base or 'the trunk'}"
+    if not base or not base.startswith("autopilot/") or base == job.get("base"):
+        return None
+    sources = []
+    for cut in cuts:
+        path = repo_path(store, cut)
+        source = trunk if trunk and stores.has_branch(path, trunk) else repo_trunk(store, cut)
+        if not source or cut.get("trunk") != source:
+            held = (f"{key} is on autopilot now, but it was cut from {cut.get('trunk') or 'the trunk'}, not {source or trunk}, "
+                    f"in {cut['name']}: it stays on {cut.get('trunk') or 'the trunk'}, and landing it is yours")
+            if job.get("autopilot_held") == held:
+                return None
+            job["autopilot_held"] = held
+            return held
+        sources.append((cut, path, source))
+    made = []
+    for cut, path, source in sources:
+        if not stores.has_branch(path, base):
+            run = subprocess.run(["git", "-C", str(path), "branch", base, source], capture_output=True, text=True, timeout=30)
+            if run.returncode != 0:
+                held = f"{key} is on autopilot now, but {base} could not be cut from {source} in {cut['name']}: {run.stderr.strip()}"
+                if job.get("autopilot_held") == held:
+                    return None
+                job["autopilot_held"] = held
+                return held
+            made.append(f"cut {base} from {source} in {cut['name']}")
+    job["repos"] = [{**cut, "trunk": base} for cut in cuts]
+    job["base"] = base
+    if trunk:
+        job["trunk"] = trunk
+    else:
+        job.pop("trunk", None)
+    job["autopilot"] = True
+    job.pop("autopilot_held", None)
+    return f"{key} is on autopilot now: " + (", ".join(made) + ", and " if made else "") + f"the story merges onto {base}"
+
+
 def prompt(store, job, branch_name: str, path: Path, again: bool = False) -> str:
     """What a new session is told. again: an earlier session on this tile can't be resumed,
     and this one takes over from what it left on the tile and the branch; "paused": that
@@ -1017,6 +1079,9 @@ def tick(store, tiles, *, parked=(), sessions: Sessions = SESSIONS, snap=None) -
         for j in jobs:  # a tile whose session wrote "Ready for review" on it
             if j["state"] in TRACKED and j["key"] in texts:
                 _say(ledger.mark_ready(j, reader.ready(texts[j["key"]])))
+        for j in jobs:  # a tile ticked onto autopilot after its job was made
+            if j["state"] in KEPT and j["key"] in by_key and latest[j["key"]] is j and not j.get("parked") and not ledger.rebasing(state, j["key"]):
+                _say(onto_autopilot(store, j, by_key))
 
         def closed_early(j):
             """ "ended" on a tile still in flight: how the first version of pickup left a stopped session."""
