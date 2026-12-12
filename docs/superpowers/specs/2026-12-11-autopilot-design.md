@@ -74,3 +74,56 @@ the memo lost on restart, and the Autopilot line shown as description text on th
   pickup tick, outside the ledger lock, acting only through pickup's own `reply`, `restart` and
   `merge_finished`.
 - `board.html`: the Autopilot box beside Full suite on merge.
+
+## Landing on the trunk (addendum, 2026-12-11)
+
+The first cut left a finished autopilot story on its Base, with the merge into the trunk the
+person's. In use that leaves every story waiting on a manual step, so it becomes a setting.
+
+Three settings, in a new **Autopilot** section of the settings panel (board.json keys):
+
+- `autopilotMerge` (bool, default on): when an autopilot story is wholly done, land its Base on the
+  trunk it was cut from.
+- `autopilotSquash` (bool, default on): squash that landing into one commit whose subject carries
+  the story's key.
+- `autopilotPush` (bool, default off): push the trunk after the landing.
+
+A tile's own `Autopilot` line keeps meaning "run it without me"; the settings say how far it goes.
+With `autopilotMerge` off, everything behaves as the first cut did.
+
+**When.** A story is wholly done when:
+
+- on its own (no sub-stories): its own work has landed on Base. Its land-on-Base reply then carries
+  one more step after the merge, so the session lands Base on the trunk before it closes the tile;
+- a master: every sub-story has left In flight, they have all landed on Base, and the master's session
+  has written its report and Ready line. The board then sends the master's session the land step, and
+  it closes the master.
+
+**What the step is** (one per repo the story works in, each against that repo's trunk):
+
+1. In the session's worktree, switch to Base (nothing else has it checked out) and rebase it onto the
+   trunk. A conflict: abort, leave Base as it was, stop and say so on the Handoff line.
+2. Squash (if `autopilotSquash`): the commits Base has beyond the trunk become one commit, subject
+   carrying the key, body listing the sub-stories and their keys.
+3. The full suite on the result, when `fullSuiteOnMerge` or a `Tests: full` line asks (as a merge does).
+4. Fast-forward the trunk to Base, never a merge commit: where the trunk is checked out,
+   `git merge --ff-only <base>` there; if that checkout has uncommitted changes, stop and say so.
+5. Push the trunk (if `autopilotPush`).
+
+Because Base itself is rebased and squashed, afterwards it is contained in the trunk, so tidying deletes
+it as it does any merged branch.
+
+**Guards.**
+
+- Only a Base the board made for autopilot (`autopilot/<key>`) is landed on the trunk. A Base a person
+  wrote is a branch someone else may share: the story stops on it as before, and the Ready line says
+  landing it is the person's.
+- One landing per trunk at a time, across stories; none while any of the story's sub-stories is still
+  merging onto Base.
+- A landing that didn't land (the session stopped with the tile still in flight and Base not in the
+  trunk) counts against `MERGE_LIMIT` like any failed merge, and is sent back to be fixed.
+- The prompts stop saying "Don't merge {base} anywhere" and "autopilot never merges into the trunk"
+  when `autopilotMerge` is on; they say the board sends the landing step.
+
+**Stories already in Done** when the setting is turned on are not swept up: autopilot looks only at
+In flight. Landing one of those stays the person's.
