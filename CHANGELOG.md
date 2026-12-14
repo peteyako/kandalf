@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.0
 
 - Autopilot merges the next ready sub-story onto a Base its master's sub-stories share once the one before it is done. Before, the finished one's job still counted as merging, so the rest stayed ready for review and were never merged.
 - The dialog's **Base** field is twice as wide, so a branch such as `autopilot/pln-196` shows whole.
