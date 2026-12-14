@@ -2386,6 +2386,27 @@ function withAutopilot(md, on, inheritedBase = "") {
   const own = "autopilot/" + key.toLowerCase(), trunk = trunkOf(md);
   return trunk && baseOf(md) === own ? withLine(withBase(md, trunk), TRUNK_RE, "") : md;
 }
+// The key of the master a sub-story's Autopilot box puts on autopilot in its place: its master, when that
+// tile is on this board and isn't on autopilot already (its own line or one above it). "" otherwise.
+// Sub-stories of one master then share its Base (autopilot/<master>): each lands on it in turn, and the
+// master's session lands it on the trunk once every one is done.
+function autopilotMaster(md) {
+  const key = splitCard(md.split("\n")[0]).key, parent = key ? tileFacts(key, md).parent : null;
+  const m = parent && findCardByKey(parent);
+  if (!m) return "";
+  const masterMd = [m.c.text, ...m.c.body].join("\n");
+  return autopilotOf(masterMd) || inheritedAutopilot(masterMd) ? "" : parent;
+}
+// A sub-story ticked onto autopilot (kid) and its master, as autopilotMaster has it: the master gets the
+// Autopilot line and its Base (withAutopilot, given the Base it takes from above, masterInherited), and the
+// sub-story loses its own Autopilot line and any Base the box gave it before (autopilot/<its key>, with
+// that Base's Trunk line). A Base the person wrote on the sub-story stays. { kid, master }.
+function autopilotOnMaster(kid, master, masterInherited = "") {
+  const key = splitCard(kid.split("\n")[0]).key;
+  kid = withLine(kid, AUTOPILOT_RE, "");
+  if (key && baseOf(kid) === "autopilot/" + key.toLowerCase()) kid = withLine(withLine(kid, BASE_RE, ""), TRUNK_RE, "");
+  return { kid, master: withAutopilot(master, true, masterInherited) };
+}
 const trunkOf = md => md.split("\n").slice(1).map(line => line.match(TRUNK_RE)).find(Boolean)?.[1] || "";
 // The tile of a story on autopilot (key) branching off branch: "Base: autopilot/<key>", and a Trunk line
 // right after it naming branch, unless branch is the store's trunk, that Base itself or none.
@@ -5426,8 +5447,10 @@ $("#cardTests").addEventListener("change", e => {
   if (dlg.dataset.mode === "view") setCardMode("view");
 });
 $("#cardAutopilot").addEventListener("change", e => {
-  const md = $("#cardText").value;
-  $("#cardText").value = withAutopilot(md, e.target.checked, inheritedBase(md));
+  // A sub-story whose master is on this board gets only the line here; Save moves it onto the master (autopilotOnMaster).
+  const md = $("#cardText").value, master = e.target.checked ? autopilotMaster(md) : "";
+  if (editing) editing.autopilotMaster = master;
+  $("#cardText").value = master ? withLine(md, AUTOPILOT_RE, "  Autopilot") : withAutopilot(md, e.target.checked, inheritedBase(md));
   syncBase();
   if (dlg.dataset.mode === "view") setCardMode("view");
 });
@@ -5494,6 +5517,16 @@ dlg.addEventListener("close", () => {
   card.text = lines[0].replace(/^[-*] (\[[ xX]\] )?/, "");
   card.body = body;
   card.check = $("#cardCheck").checked;
+  // A sub-story ticked onto autopilot puts its master on autopilot instead, so they all share the master's Base.
+  const m = ed.autopilotMaster && autopilotOf([card.text, ...card.body].join("\n")) && findCardByKey(ed.autopilotMaster);
+  if (m) {
+    const masterMd = [m.c.text, ...m.c.body].join("\n"), out = autopilotOnMaster([card.text, ...card.body].join("\n"), masterMd, inheritedBase(masterMd));
+    card.body = out.kid.split("\n").slice(1);
+    m.c.body = out.master.split("\n").slice(1);
+    const base = baseOf(out.master) || inheritedBase(masterMd), own = base === "autopilot/" + ed.autopilotMaster.toLowerCase();
+    flash(`${ed.autopilotMaster} is on autopilot now, with its sub-stories: each is cut from ${base} and lands on it when done` +
+      (own ? `, and ${ed.autopilotMaster} lands ${base} on ${trunkOf(out.master) || STORE_TRUNK} once they all have.` : "."));
+  }
   const fromSec = f && f.s, moved = !!f && toSec !== fromSec;
   if (moved) moveCard(card.id, toSec, toSec.cards.length);
   if (ed.kidOf) { const m = findCardByKey(ed.kidOf); if (m && !expanded.has(m.c.text)) toggleExpanded(m.c.text); }  // show the new sub-story in its master

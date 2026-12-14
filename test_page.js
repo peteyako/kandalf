@@ -20,7 +20,7 @@ const page = new Function(
    let MODELS = ["opus", "sonnet"];
    const localStorage = null;  // the page's remembered settings: none here
    ${html.slice(start, end)}
-   return { minId, toggledMin, foldable, foldedAll, foldButton, columnHeadHTML, cardMarkdown, movesWith, blockedBy, decisionLine, decisionOf, isDecisionCol, splitCard, sessionsOf, readyLine, inline, keyLinks, tileFacts, tileIndex, kidsOf, blocking, decisionsFor, blocksOf, inRing, optionsOf, draftOf, draftTag, optionRows, useText, faceBody, onlyOptionsDiffer, sectionIdMap, subTaskLines, pollsFor, blockerLines, blockerRowsHTML, answerKey, relatedTo, whereLabel, columnLayout, foldedTree, cardKey, sessionLine, storyParts, parse, modelOf, taskOf, dueOf, isTask, scrollPlaces, buildState, buildStats, withModel, withTask, withDue, taskBoxState, dialogPlain, baseOf, withBase, testsOf, withTests, inheritedTests, autopilotOf, withAutopilot, inheritedAutopilot, inheritedBase, trunkOf, baseTag, withBaseField, baseFieldOf, versionLabel, reposOf, withRepos, statusLine, readyLine, handoffLine, statusParts, statusToast, noteParts, pickupHintShows, readsAsBoard, pickupTag, sessionHTML, wakeButton, queueButton, sessionState, wantsReply, canMessage, jobView, draftView, cardLook, replyHTML, mergeAllHTML, mergesInto, isPickupColumn, serialize, isDoneCol, isParkedCol, parkedOnBuild, columnKindAttr, cardStance, STATS, parkedLine, dropAsksToMerge, squashWaits, parkedHTML, replyDrafts, withParkedColumn, settingsHTML, settingsChanges, modelField, domainOf, domainName, tileDomains, mapGraph, mapLayout, mapStats, mapHideDone, mapToggle, mapShiftClick, combineShown, combineBody, combineDeleteNote, combineTitleHTML, suggestionFor, enterCommits, switchFills, mapKeepShown, mapBoxed, mapRegionAt, mapFiling, mapFiledText, mapPending, mapWithPending, mapSpelt, mapUndoable, organizeReviewHTML, organizeSend, organizeChangedText, organizeFiledText, splitLabel, splitReviewHTML, splitSend, splitCreatedText, splitOffered, dueLook, dueTag, taskTag, cardPlain, dueSortKey: c => SORTS.due(c), DUE_SOON_DAYS, agentMark, columnKind, kindTaken, doubledKinds, boardNames, boardLabel, ownName, pickable, boardOrder, renamingNotice, renamingHTML, namesMoved,
+   return { minId, toggledMin, foldable, foldedAll, foldButton, columnHeadHTML, cardMarkdown, movesWith, blockedBy, decisionLine, decisionOf, isDecisionCol, splitCard, sessionsOf, readyLine, inline, keyLinks, tileFacts, tileIndex, kidsOf, blocking, decisionsFor, blocksOf, inRing, optionsOf, draftOf, draftTag, optionRows, useText, faceBody, onlyOptionsDiffer, sectionIdMap, subTaskLines, pollsFor, blockerLines, blockerRowsHTML, answerKey, relatedTo, whereLabel, columnLayout, foldedTree, cardKey, sessionLine, storyParts, parse, modelOf, taskOf, dueOf, isTask, scrollPlaces, buildState, buildStats, withModel, withTask, withDue, taskBoxState, dialogPlain, baseOf, withBase, testsOf, withTests, inheritedTests, autopilotOf, withAutopilot, autopilotMaster, autopilotOnMaster, inheritedAutopilot, inheritedBase, trunkOf, baseTag, withBaseField, baseFieldOf, versionLabel, reposOf, withRepos, statusLine, readyLine, handoffLine, statusParts, statusToast, noteParts, pickupHintShows, readsAsBoard, pickupTag, sessionHTML, wakeButton, queueButton, sessionState, wantsReply, canMessage, jobView, draftView, cardLook, replyHTML, mergeAllHTML, mergesInto, isPickupColumn, serialize, isDoneCol, isParkedCol, parkedOnBuild, columnKindAttr, cardStance, STATS, parkedLine, dropAsksToMerge, squashWaits, parkedHTML, replyDrafts, withParkedColumn, settingsHTML, settingsChanges, modelField, domainOf, domainName, tileDomains, mapGraph, mapLayout, mapStats, mapHideDone, mapToggle, mapShiftClick, combineShown, combineBody, combineDeleteNote, combineTitleHTML, suggestionFor, enterCommits, switchFills, mapKeepShown, mapBoxed, mapRegionAt, mapFiling, mapFiledText, mapPending, mapWithPending, mapSpelt, mapUndoable, organizeReviewHTML, organizeSend, organizeChangedText, organizeFiledText, splitLabel, splitReviewHTML, splitSend, splitCreatedText, splitOffered, dueLook, dueTag, taskTag, cardPlain, dueSortKey: c => SORTS.due(c), DUE_SOON_DAYS, agentMark, columnKind, kindTaken, doubledKinds, boardNames, boardLabel, ownName, pickable, boardOrder, renamingNotice, renamingHTML, namesMoved,
             setNames: n => applyNames(n),
             setRepos: list => { STORE_REPOS = list; },
             setTrunk: name => { STORE_TRUNK = name; },
@@ -2424,6 +2424,30 @@ test("the Autopilot box writes none when a master has a Base, and keeps a Base o
   assert.equal(page.withAutopilot("PLN-07 **One.**", true, "demo"), "PLN-07 **One.**\n  Autopilot");
   assert.equal(page.withAutopilot("PLN-07 **One.**\n  Base: autopilot/pln-07", true), "PLN-07 **One.**\n  Base: autopilot/pln-07\n  Autopilot");
   assert.equal(page.withAutopilot("PLN-07 **One.**\n  Base: main", true), "PLN-07 **One.**\n  Base: autopilot/pln-07\n  Autopilot");  // the store's trunk
+});
+
+test("a sub-story's Autopilot box puts its master on this board on autopilot, so its sub-stories share the master's Base", () => {
+  const board = "## To do\n\n- [ ] PLN-10 **Master.**\n  What it is.\n  - [ ] **Step.**\n- [ ] PLN-11 **Two.**\n  Part of PLN-10\n\n" +
+    "## In flight\n\n- [ ] PLN-12 **Three.**\n  Part of PLN-10\n  Blocked by PLN-11\n- [ ] PLN-20 **Alone.**\n- [ ] PLN-31 **Kid of an absent master.**\n  Part of PLN-30\n";
+  page.open("build.md", board);
+  assert.equal(page.autopilotMaster("PLN-12 **Three.**\n  Part of PLN-10\n  Blocked by PLN-11"), "PLN-10");
+  assert.equal(page.autopilotMaster("PLN-20 **Alone.**"), "");                              // no master
+  assert.equal(page.autopilotMaster("PLN-31 **Kid of an absent master.**\n  Part of PLN-30"), "");  // its master isn't on this board
+  const out = page.autopilotOnMaster("PLN-12 **Three.**\n  Part of PLN-10\n  Autopilot", "PLN-10 **Master.**\n  What it is.\n  - [ ] **Step.**", "");
+  assert.equal(out.kid, "PLN-12 **Three.**\n  Part of PLN-10");
+  assert.equal(out.master, "PLN-10 **Master.**\n  What it is.\n  Autopilot\n  Base: autopilot/pln-10\n  - [ ] **Step.**");
+  // A master with a Base of its own branches off it; a sub-story's own earlier Base from the box goes.
+  const branched = page.autopilotOnMaster("PLN-12 **Three.**\n  Autopilot\n  Base: autopilot/pln-12\n  Trunk: demo", "PLN-10 **Master.**\n  Base: demo", "");
+  assert.equal(branched.kid, "PLN-12 **Three.**");
+  assert.equal(branched.master, "PLN-10 **Master.**\n  Base: autopilot/pln-10\n  Trunk: demo\n  Autopilot");
+  // A Base the person wrote on the sub-story stays; one from a master's master gives the master only its line.
+  assert.equal(page.autopilotOnMaster("PLN-12 **Three.**\n  Base: feature-x\n  Autopilot", "PLN-10 **Master.**", "").kid, "PLN-12 **Three.**\n  Base: feature-x");
+  assert.equal(page.autopilotOnMaster("PLN-12 **Three.**\n  Autopilot", "PLN-10 **Master.**", "release").master, "PLN-10 **Master.**\n  Autopilot");
+});
+
+test("a master already on autopilot, by its own line or its master's, leaves the sub-story's box as it is", () => {
+  page.open("build.md", "## To do\n\n- [ ] PLN-10 **Master.**\n  Autopilot\n  Base: autopilot/pln-10\n- [ ] PLN-11 **Two.**\n  Part of PLN-10\n");
+  assert.equal(page.autopilotMaster("PLN-11 **Two.**\n  Part of PLN-10"), "");
 });
 
 test("a Base other than the trunk becomes the Trunk autopilot branches off, whichever is set first, and unticking puts it back", () => {
