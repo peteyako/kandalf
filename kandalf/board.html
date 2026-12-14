@@ -655,6 +655,9 @@ dialog#settingsDlg { width: min(560px, 94vw); }
 #cardForm .card-fields .field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; font-weight: 600; color: var(--muted); min-width: 0; }
 #cardForm .card-fields .field select, #cardForm .card-fields .field input { width: 100%; box-sizing: border-box; font-size: 14px; font-weight: 400; color: var(--text); }
 #cardForm .card-fields .field-wide { grid-column: 1 / -1; font-size: 12px; font-weight: 600; color: var(--muted); }
+/* The Base field takes two columns, so a branch such as autopilot/pln-196 shows whole; the full row where only one fits. */
+#cardForm .card-fields #cardBaseLabel { grid-column: span 2; }
+@media (max-width: 380px) { #cardForm .card-fields #cardBaseLabel { grid-column: 1 / -1; } }
 #cardForm .card-checks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 20px; }
 #cardForm .card-checks label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 #settingsBody section + section { border-top: 1px solid var(--line); margin-top: 8px; }
