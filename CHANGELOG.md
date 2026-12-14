@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Autopilot merges the next ready sub-story onto a Base its master's sub-stories share once the one before it is done. Before, the finished one's job still counted as merging, so the rest stayed ready for review and were never merged.
 - The dialog's **Base** field is twice as wide, so a branch such as `autopilot/pln-196` shows whole.
 - A sub-story's **Base** field shows the Base it takes from its master (**autopilot/pln-196 (its master's)**) when it has none of its own. Before, it always showed the store's trunk, so a sub-story cut from its master's Base looked cut from dev.
 - Ticking **Autopilot** on a sub-story whose master is on the same board puts the master on autopilot instead, so its sub-stories share one Base, `autopilot/<master>`: each is cut from it and lands on it in turn, and the master lands it on the trunk once every one is done. Before, each sub-story got its own `autopilot/<key>` Base, cut from the trunk, so one blocked by another started without its work.

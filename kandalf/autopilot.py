@@ -411,9 +411,11 @@ def _look(store, snap, sessions, state, memo, by_key, on) -> list:
             continue
         seen.pop(key, None)
 
-    # Ready stories land on their Base, one merge under way per Base at a time.
+    # Ready stories land on their Base, one merge under way per Base at a time. Only a story still in
+    # flight holds it: one merged and done keeps its job's "closing" flag, and its Base may be shared.
     def busy(base):
-        return any(o.get("base") == base and (o.get("closing") or o["key"] in in_run) for o in latest.values())
+        return any(o.get("base") == base and o["key"] in by_key and (o.get("closing") or o["key"] in in_run)
+                   for o in latest.values())
 
     ready = [k for k in on if (j := latest.get(k)) and j.get("ready") and not j.get("tidy") and not j.get("closing")
              and j["state"] in ("idle", "lost") and k not in in_run and not kids[k] and not j.get("parked") and not j.get("pausing")]

@@ -156,6 +156,21 @@ class Autopilot(unittest.TestCase):
         self.fake.live.discard(self.job("PLN-91")["id"])  # the resumed session went and came back idle, unchanged
         self.assertIn("PLN-91", pickup.load(self.store)["autopilot"]["acted"])
 
+    def test_a_sub_story_merged_onto_the_base_and_done_no_longer_holds_it(self):
+        self.started()
+        self.done = {"PLN-90"}  # merged onto demo and closed: its tile is in Done
+        self.tick()
+        state = pickup.load(self.store)
+        for j in state["jobs"]:
+            if j["key"] == "PLN-90":
+                j.update(state="ended", closing=True)  # the flag its merge left on the ended job
+        pickup.save(self.store, state)
+        self.ready = {"PLN-91"}
+        self.fake.idle.add(self.job("PLN-91")["id"])
+        self.tick()
+        self.look()
+        self.assertTrue(self.job("PLN-91").get("tidy"))  # sent its merge onto demo
+
     def test_a_merge_that_did_not_land_is_sent_back_to_be_fixed_and_given_up_on_after_the_limit(self):
         self.started()
         self.ready = {"PLN-90"}
