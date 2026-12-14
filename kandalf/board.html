@@ -2504,6 +2504,9 @@ function inheritedFrom(md, own, field) {
 }
 const inheritedAutopilot = md => !!inheritedFrom(md, autopilotOf, "autopilot");
 const inheritedBase = md => inheritedFrom(md, baseOf, "base");
+// What the Base field shows when the tile has no Base of its own: the Base it takes from a master (inheritedBase),
+// else the store's trunk.
+const basePlaceholder = md => { const base = inheritedBase(md); return base ? `${base} (its master's)` : STORE_TRUNK + " (default)"; };
 function withTests(md, full, inherited) {
   const wanted = full ? "full" : "affected", gets = inherited || (STORE_FULL_SUITE ? "full" : "affected");
   const lines = md.split("\n"), at = lines.findIndex((line, i) => i > 0 && TESTS_RE.test(line));
@@ -5369,7 +5372,7 @@ function syncRepos() {
 // The Base field: the tile's Base line, blank for the store's trunk (its placeholder), with the
 // main repo's branches to pick from. Not rewritten while it is being typed in.
 function syncBase() {
-  $("#cardBase").placeholder = STORE_TRUNK + " (default)";
+  $("#cardBase").placeholder = basePlaceholder($("#cardText").value);
   $("#cardBaseList").innerHTML = STORE_BRANCHES.map(b => `<option value="${esc(b)}">`).join("");
   if (document.activeElement !== $("#cardBase")) { $("#cardBase").value = baseFieldOf($("#cardText").value); $("#cardBase").classList.remove("bad"); }
 }
