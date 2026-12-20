@@ -2507,9 +2507,13 @@ function inheritedFrom(md, own, field) {
 }
 const inheritedAutopilot = md => !!inheritedFrom(md, autopilotOf, "autopilot");
 const inheritedBase = md => inheritedFrom(md, baseOf, "base");
-// What the Base field shows when the tile has no Base of its own: the Base it takes from a master (inheritedBase),
-// else the store's trunk.
-const basePlaceholder = md => { const base = inheritedBase(md); return base ? `${base} (its master's)` : STORE_TRUNK + " (default)"; };
+// What the Base field shows when the tile has no Base of its own: the Base it takes from a master (inheritedBase)
+// and, for a master on autopilot, the branch that Base is cut from (its Trunk line, as baseTag shows it; the
+// server's index has no Trunk, so a master on another board shows its Base alone), else the store's trunk.
+const basePlaceholder = md => {
+  const base = inheritedFrom(md, m => baseOf(m) && (trunkOf(m) ? `${baseOf(m)} ← ${trunkOf(m)}` : baseOf(m)), "base");
+  return base ? `${base} (its master's)` : STORE_TRUNK + " (default)";
+};
 function withTests(md, full, inherited) {
   const wanted = full ? "full" : "affected", gets = inherited || (STORE_FULL_SUITE ? "full" : "affected");
   const lines = md.split("\n"), at = lines.findIndex((line, i) => i > 0 && TESTS_RE.test(line));

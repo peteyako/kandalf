@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A sub-story's **Base** field names the branch its master's Base is cut from too, as the card's tag does: **autopilot/pln-231 ← feature/pln-231-stripe-payments (its master's)**. Before, it showed only `autopilot/pln-231`, while the master's own field showed `feature/pln-231-stripe-payments`, so the two seemed to disagree.
+
 ## 1.5.0
 
 - Autopilot merges the next ready sub-story onto a Base its master's sub-stories share once the one before it is done. Before, the finished one's job still counted as merging, so the rest stayed ready for review and were never merged.

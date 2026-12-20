@@ -2500,10 +2500,16 @@ test("each autopilot case in tile_cases.json: the dialog's box is ticked for its
   }
 });
 
-test("the Base field's placeholder names the Base a sub-story takes from its master, else the store's trunk", () => {
-  page.open("build.md", "## To do\n\n- [ ] PLN-10 **Master.**\n  Autopilot\n  Base: autopilot/pln-10\n  Trunk: demo\n- [ ] PLN-11 **Two.**\n  Part of PLN-10\n- [ ] PLN-12 **Alone.**\n");
-  assert.equal(page.basePlaceholder("PLN-11 **Two.**\n  Part of PLN-10"), "autopilot/pln-10 (its master's)");
+test("the Base field's placeholder names the Base a sub-story takes from its master and the branch that Base is cut from, else the store's trunk", () => {
+  page.open("build.md", "## To do\n\n- [ ] PLN-10 **Master.**\n  Autopilot\n  Base: autopilot/pln-10\n  Trunk: demo\n- [ ] PLN-11 **Two.**\n  Part of PLN-10\n- [ ] PLN-12 **Alone.**\n- [ ] PLN-13 **Plain master.**\n  Base: feature/x\n- [ ] PLN-14 **Three.**\n  Part of PLN-13\n");
+  assert.equal(page.basePlaceholder("PLN-11 **Two.**\n  Part of PLN-10"), "autopilot/pln-10 ← demo (its master's)");
+  assert.equal(page.basePlaceholder("PLN-14 **Three.**\n  Part of PLN-13"), "feature/x (its master's)");
   assert.equal(page.basePlaceholder("PLN-12 **Alone.**"), "main (default)");
+});
+
+test("the Base field's placeholder names a master's Base from the server's index when the master is on another board", () => {
+  page.open("build.md", "## To do\n\n- [ ] PLN-02 **Step.**\n  Part of PLN-01.\n", { "PLN-01": { title: "M", file: "plan.md", column: "Feature", done: false, parent: null, mentions: [], blockers: [], base: "autopilot/pln-01", autopilot: true } });
+  assert.equal(page.basePlaceholder("PLN-02 **Step.**\n  Part of PLN-01."), "autopilot/pln-01 (its master's)");
 });
 
 test("the Autopilot box finds a master's Base on another board, from the server's index", () => {
