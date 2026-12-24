@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A story in Done no longer says **not merged** when it was squashed or rebased onto its trunk by hand: a commit there with the story's key in its subject, made after the last commit on the branch, counts as its merge. Before, once the trunk changed the same lines again, only a commit message naming the branch counted. Work committed on the branch after that, or a revert of the commit, still shows it as not merged, and a branch is still deleted only when git itself shows it is merged.
+
 ## 1.5.1
 
 - A sub-story's **Base** field names the branch its master's Base is cut from too, as the card's tag does: **autopilot/pln-231 ← feature/pln-231-stripe-payments (its master's)**. Before, it showed only `autopilot/pln-231`, while the master's own field showed `feature/pln-231-stripe-payments`, so the two seemed to disagree.

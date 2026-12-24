@@ -3028,6 +3028,61 @@ class Tidy(unittest.TestCase):
         self.assertEqual(serve.unmerged_done(st, board), {})
 
 
+class LandedByKey(unittest.TestCase):
+    """A Done tile whose branch was rebased and squashed by hand onto a trunk that has changed the same lines since."""
+
+    def setUp(self):
+        top = Path(tempfile.mkdtemp()).resolve()
+        self.app, plans = top / "app", top / "plans"
+        self.app.mkdir()
+        plans.mkdir()
+        (plans / "board.json").write_text(json.dumps({"app": "../app", "trunk": "dev"}))
+        self.store = stores.Store(plans)
+        git(self.app, "init", "-q", "-b", "dev")
+        self.commit("init", 100, "one\n")
+        for branch in ("feat/first-try", "feat/small-thing"):
+            git(self.app, "switch", "-q", "-c", branch, "dev")
+            self.commit("the work", 200, branch + "\n")
+        git(self.app, "switch", "-q", "dev")
+        self.board = "## Done\n\n- [x] PLN-07 **Small thing.** Branch `feat/small-thing`, after `feat/first-try`.\n"
+
+    def commit(self, message, at, text):
+        """Commit text as the one file, with the commit time at seconds after a fixed one."""
+        (self.app / "file").write_text(text)
+        git(self.app, "add", "-A")
+        with mock.patch.dict(os.environ, {"GIT_COMMITTER_DATE": f"{1795000000 + at} +0000"}):
+            git(self.app, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", message)
+
+    def unmerged(self):
+        return serve.unmerged_done(self.store, self.board).get("PLN-07", [])
+
+    def test_a_trunk_commit_with_the_key_made_after_the_branches_last_ones_has_landed_them(self):
+        self.commit("feat: small thing (PLN-07)", 300, "landed\n")
+        self.commit("feat: something else", 400, "changed since\n")
+        self.assertEqual(self.unmerged(), [])
+
+    def test_work_committed_on_the_branch_after_that_is_not_merged(self):
+        self.commit("feat: small thing (PLN-07)", 300, "landed\n")
+        git(self.app, "switch", "-q", "feat/small-thing")
+        self.commit("more work", 400, "more\n")
+        git(self.app, "switch", "-q", "dev")
+        self.assertEqual(self.unmerged(), ["feat/small-thing"])
+
+    def test_another_story_s_key_or_a_key_only_in_the_body_does_not_count(self):
+        self.commit("feat: other (PLN-071)", 300, "other\n")
+        self.commit("feat: another\n\nBears on PLN-07.", 400, "another\n")
+        self.assertEqual(self.unmerged(), ["feat/small-thing", "feat/first-try"])
+
+    def test_a_reverted_landing_does_not_count(self):
+        self.commit("feat: small thing (PLN-07)", 300, "landed\n")
+        self.commit('Revert "feat: small thing (PLN-07)"', 400, "one\n")
+        self.assertEqual(self.unmerged(), ["feat/small-thing", "feat/first-try"])
+
+    def test_tidying_still_asks_git_alone(self):
+        self.commit("feat: small thing (PLN-07)", 300, "landed\n")
+        self.assertIs(serve._branch_merged(self.store, "feat/small-thing"), False)
+
+
 class TidyMerged(unittest.TestCase):
     """A story merged from the board and in Done is tidied at once, and its branch on the remote goes when that is safe."""
 

@@ -1267,6 +1267,23 @@ def _branch_merged(store, branch: str, repo=None) -> bool | None:
     return False
 
 
+def _landed_by_key(store, branch: str, repo, key: str) -> bool:
+    """True when the trunk has a commit with the key in its subject, not on the branch and made
+    no earlier than the branch's last commit: the story was squashed or rebased onto the trunk
+    by hand, and the trunk has changed the same lines since, so _branch_merged can't tell. False
+    when the latest such commit is a revert. Only a commit's word for it, so it settles what
+    the board says of a Done tile, never whether a branch may be deleted."""
+    tip = _app_git(store, "log", "-1", "--format=%ct", branch, repo=repo).stdout.strip()
+    log = _app_git(store, "log", f"{branch}..{repo.trunk}", "--format=%ct %s", "--fixed-strings", f"--grep={key}", repo=repo)
+    if not tip or log.returncode != 0:
+        return False
+    for line in log.stdout.splitlines():
+        made, _, subject = line.partition(" ")
+        if re.search(rf"\b{re.escape(key)}\b", subject):
+            return int(made) >= int(tip) and not subject.startswith("Revert ")
+    return False
+
+
 def local_branches(store, limit: int = 200) -> list:
     """The main repo's local branches, most recently committed first, for the Base field of the
     tile dialog; [] when there is no main repo."""
@@ -1328,7 +1345,8 @@ def unmerged_done(store, text: str) -> dict:
     branch not yet merged into its story's trunk (pickup.story_trunk): one in backticks with a slash in it
     (`feat/x`), or the branch on its Claude session line. A branch is looked for in the repos
     the tile names (its session line's, else its Repos line's, else the main one), and counts
-    as unmerged when it is in any of them. The board outlines those tiles red. {} when the
+    as unmerged when it is in any of them. A trunk commit carrying the tile's key, made after the
+    branch's last one, counts as its merge (_landed_by_key). The board outlines those tiles red. {} when the
     main repo isn't there."""
     if not store.app or not (store.app / ".git").exists():
         return {}
@@ -1347,7 +1365,7 @@ def unmerged_done(store, text: str) -> dict:
             on_line = reader.session(line)
             noted = on_line.branch if on_line else None  # the branch pickup cut, whatever its name
             for b in BRANCH_TOKEN.findall(line) + ([noted] if noted else []):
-                if any(_branch_merged(store, b, repo) is False for repo in repos) and b not in out.get(key, []):
+                if any(_branch_merged(store, b, repo) is False and not _landed_by_key(store, b, repo, key) for repo in repos) and b not in out.get(key, []):
                     out.setdefault(key, []).append(b)
     return out
 

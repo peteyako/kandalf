@@ -253,7 +253,7 @@ While pickup is on, a strip under the Build board's header counts the stories:
 - **paused**
 - **parked**: in a Parked column (not counted as ready for review)
 - **idle**: the session stopped without asking anything, as a master's does while its sub-stories are built
-- **not merged**: in Done with its branch unmerged
+- **not merged**: in Done with its branch unmerged (a trunk commit with the story's key in its subject, made after the branch's last commit, counts as its merge)
 
 Each story is counted once. A count's tooltip lists its stories. Click a count to show only those tiles, and click again to show them all.
 
